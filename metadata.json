@@ -1,5 +1,5 @@
 {
-  "name": "Seattle Social - Event Discovery Platform",
+  "name": "Seattle Social Demo",
   "description": "A high-end social events platform for the Seattle metro area, featuring a proprietary FOMO Index, rich media previews, and personalized event discovery to combat the 'Seattle Freeze'.",
   "requestFramePermissions": [
     "geolocation"
