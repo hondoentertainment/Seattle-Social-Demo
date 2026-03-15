@@ -1,6 +1,6 @@
-
 import React from 'react';
 import { User, MembershipTier } from '../types';
+import { COPY } from '../copy';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -27,6 +27,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onNavigate, currentView
           <nav className="space-y-2">
             {[
               { id: 'discover', icon: 'fa-compass', label: 'Discover' },
+              { id: 'feed', icon: 'fa-stream', label: 'Feed' },
               { id: 'calendar', icon: 'fa-calendar-alt', label: 'My Calendar' },
               { id: 'friends', icon: 'fa-users', label: 'Friends' },
               { id: 'saved', icon: 'fa-bookmark', label: 'Saved' }
@@ -51,13 +52,13 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onNavigate, currentView
           {!isPremium && (
             <div className="p-4 bg-gradient-to-br from-cyan-600 to-blue-700 rounded-2xl shadow-lg relative overflow-hidden group">
               <div className="relative z-10">
-                <h4 className="font-bold text-white mb-1">Go Premium</h4>
-                <p className="text-xs text-cyan-100 mb-3 leading-relaxed">Unlimited events & 4K video previews.</p>
+                <h4 className="font-bold text-white mb-1">{COPY.goPremiumHeadline}</h4>
+                <p className="text-xs text-cyan-100 mb-3 leading-relaxed">{COPY.goPremiumSubline}</p>
                 <button 
                   onClick={() => onNavigate('premium')}
                   className="w-full bg-white text-blue-700 text-xs font-black py-2 rounded-lg hover:bg-slate-100 transition-colors"
                 >
-                  UPGRADE NOW
+                  {COPY.upgradeNow.toUpperCase()}
                 </button>
               </div>
               <i className="fas fa-crown absolute -bottom-2 -right-2 text-6xl text-white/10 rotate-12 group-hover:scale-110 transition-transform"></i>
@@ -82,6 +83,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onNavigate, currentView
       <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-slate-900/90 backdrop-blur-xl border-t border-slate-800 flex justify-around items-center p-4 z-50">
         {[
           { id: 'discover', icon: 'fa-compass' },
+          { id: 'feed', icon: 'fa-stream' },
           { id: 'calendar', icon: 'fa-calendar-alt' },
           { id: 'friends', icon: 'fa-users' },
           { id: 'profile', icon: 'fa-user' }

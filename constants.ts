@@ -19,7 +19,9 @@ export const MOCK_EVENTS: Event[] = [
     videoUrl: 'https://assets.mixkit.co/videos/preview/mixkit-electronic-dance-music-concert-atmosphere-4251-large.mp4',
     attendees: 450,
     friendAttendees: ['Taylor', 'Chris'],
-    tags: ['Electronic', 'Rooftop', 'Nightlife']
+    tags: ['Electronic', 'Rooftop', 'Nightlife'],
+    ticketUrl: 'https://www.eventbrite.com/e/example-neon-skyline',
+    sponsored: true
   },
   {
     id: '2',
@@ -56,7 +58,8 @@ export const MOCK_EVENTS: Event[] = [
     imageUrl: 'https://images.unsplash.com/photo-1501386761578-eac5c94b800a?auto=format&fit=crop&q=80&w=800',
     attendees: 200,
     friendAttendees: ['Sam', 'Morgan'],
-    tags: ['Indie', 'Live Music', 'Capitol Hill']
+    tags: ['Indie', 'Live Music', 'Capitol Hill'],
+    ticketUrl: 'https://www.eventbrite.com/e/example-indie-showcase'
   },
   {
     id: '4',
@@ -92,7 +95,8 @@ export const MOCK_EVENTS: Event[] = [
     imageUrl: 'https://images.unsplash.com/photo-1559339352-11d035aa65de?auto=format&fit=crop&q=80&w=800',
     attendees: 40,
     friendAttendees: ['Morgan'],
-    tags: ['Fine Dining', 'Exclusivity', 'Queen Anne']
+    tags: ['Fine Dining', 'Exclusivity', 'Queen Anne'],
+    sponsored: true
   }
 ];
 
@@ -113,6 +117,16 @@ export const MOCK_USER: User = {
     radiusInMiles: 5
   }
 };
+
+/** Mock users for Find Friends when Firestore is not configured (dev). Excludes current user. */
+export const MOCK_OTHER_USERS: Pick<User, 'id' | 'name' | 'email' | 'username' | 'avatar'>[] = [
+  { id: 'u2', name: 'Alice', email: 'alice@example.com', username: 'alice', avatar: 'https://i.pravatar.cc/150?u=alice' },
+  { id: 'u3', name: 'Bob', email: 'bob@example.com', username: 'bob', avatar: 'https://i.pravatar.cc/150?u=bob' },
+  { id: 'u4', name: 'Chris', email: 'chris@example.com', username: 'chris', avatar: 'https://i.pravatar.cc/150?u=chris' },
+  { id: 'u5', name: 'Jamie', email: 'jamie@example.com', username: 'jamie', avatar: 'https://i.pravatar.cc/150?u=jamie' },
+  { id: 'u6', name: 'Morgan', email: 'morgan@example.com', username: 'morgan', avatar: 'https://i.pravatar.cc/150?u=morgan' },
+  { id: 'u7', name: 'Sam', email: 'sam@example.com', username: 'sam', avatar: 'https://i.pravatar.cc/150?u=sam' },
+];
 
 export const CATEGORIES = ['All', 'Music', 'Food & Drink', 'Arts & Culture', 'Sports & Fitness', 'Networking', 'Nightlife'];
 export const NEIGHBORHOODS = ['All', 'Capitol Hill', 'Ballard', 'Fremont', 'Queen Anne', 'University District', 'Belltown', 'West Seattle'];

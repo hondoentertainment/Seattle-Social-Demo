@@ -49,34 +49,39 @@ Leverages Google Gemini models to provide:
 
 ## 6. Roadmap
 
-### Phase 1: Foundation (Current)
+**Last updated:** March 2025
+
+### Phase 1: Foundation — Complete
 - [x] Core UI with event discovery, filtering, and detail views.
-- [x] FOMO Index visualization.
-- [x] AI-powered recommendations (stubbed for demo).
-- [x] Calendar integration (Google/Apple).
+- [x] FOMO Index visualization (levels: Growing Interest → Extreme FOMO).
+- [x] AI-powered recommendations (stubbed in `services/geminiService.ts`; returns static copy).
+- [x] Calendar integration UI (Google/Apple buttons in My Calendar; no real sync yet).
+- [x] Personal calendar view (RSVPs and saved events in-memory only; no persistence).
+- [x] Profile, geopreferences, interests, and premium upsell screens.
 - [x] Production deployment on Vercel.
 
-### Phase 2: Authentication & Data (Priority: High)
-- [ ] **User Authentication**: Implement Firebase Auth or Supabase for real user accounts.
-- [ ] **Backend API**: Replace mock data with a real database (Firebase Firestore or Supabase).
-- [ ] **Event Ingestion**: Build an admin panel or API integration to add/manage real events.
+### Phase 2: Authentication & Data — Complete
+- [x] **User Authentication**: Firebase Auth; `AuthContext` and `AuthScreen` for sign-in/sign-up; profile and Sign Out wired to real session.
+- [x] **Backend / persistence**: Firestore for `events` and `users`; `lib/events.ts`, `lib/userProfile.ts`; persist saved events and RSVPs; seed via `scripts/seedEvents.ts`.
+- [x] **Event ingestion**: Admin role; create/edit events via `EditEventModal`; Firestore rules for admin-only write.
+- [x] **Calendar sync**: `lib/calendar.ts` — “Add to Google Calendar” / “Add to Apple Calendar” links (Google URL, .ics for Apple) from event detail and My Calendar.
 
-### Phase 3: AI Enhancement (Priority: High)
-- [ ] **Enable Gemini Integration**: Configure `GEMINI_API_KEY` for live AI recommendations.
-- [ ] **Smart Event Matching**: Use embeddings to match user interests with event descriptions.
-- [ ] **Conversational Discovery**: Add a chat-based event finder powered by Gemini.
+### Phase 3: AI Enhancement — Complete
+- [x] **Live Gemini**: `geminiService.ts` calls Gemini API (`VITE_GEMINI_API_KEY`) for `getPersonalizedRecommendation` and `getFomoInsight`; fallback on error.
+- [x] **Smart Event Matching**: `getRecommendedEvents(interests, events, limit)`; “Recommended for you” section on Discover.
+- [x] **Conversational Discovery**: `DiscoverChat` component; “Find with AI” opens chat; `findEventsByQuery` returns matching events from Gemini.
 
-### Phase 4: Social Features (Priority: Medium)
-- [ ] **Friend Connections**: Allow users to connect and see friends' RSVPs.
-- [ ] **Social Feed**: Show activity from friends (who's going where).
-- [ ] **Group Events**: Enable group RSVPs and coordination.
+### Phase 4: Social Features — Complete
+- [x] **Friend connections**: `socialService.ts`; Find Friends (search by email/username), friend requests (send/accept/decline), Friends list; event “X friends attending” in EventDetail.
+- [x] **Social feed**: `activities` collection; Feed view shows friends’ RSVPs and saves; `FeedView` component.
+- [x] **Group events**: `eventRsvps` with groups; Invite friends from event detail; `EventInvites` for pending invites; “Going with” in EventDetail.
 
 ### Phase 5: Monetization (Priority: Medium)
-- [ ] **Stripe Integration**: Implement Premium subscription payments.
-- [ ] **Ticketing Partners**: Integrate with Eventbrite or similar for real ticket purchases.
-- [ ] **Sponsored Events**: Allow event organizers to promote their events.
+- [x] **Stripe integration**: Premium subscription payments; wire “Choose Monthly” / “Choose Annual” on premium screen.
+- [x] **Ticketing partners**: Event ticketUrl field; "Get tickets" / "Buy on Eventbrite" on cards and detail; manual ticket URL in Edit Event modal.
+- [x] **Sponsored events**: Event sponsored flag; "Sponsored" badge; sponsored events pinned at top of list.
 
 ### Phase 6: Advanced Features (Priority: Low)
-- [ ] **Push Notifications**: Alert users about trending events or friend activity.
-- [ ] **Map View**: Interactive map showing event locations.
-- [ ] **Offline Mode**: PWA capabilities for saving events offline.
+- [x] **Push notifications**: Web Push (VAPID); Profile Notifications "Enable notifications"; api/push-subscribe to save subscription (stub for sending alerts).
+- [x] **Map view**: Interactive map of event locations (Discover “View Map” CTA).
+- [x] **Offline mode**: PWA (vite-plugin-pwa); manifest and Workbox service worker; offline caching; app installable and works offline for previously viewed content.

@@ -13,10 +13,12 @@ const EditEventModal: React.FC<EditEventModalProps> = ({ event, onClose, onSave 
   const [formData, setFormData] = useState<Event>({ ...event });
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
-    const { name, value } = e.target;
+    const target = e.target;
+    const name = target.name;
+    const value = target.type === 'checkbox' ? (target as HTMLInputElement).checked : target.value;
     setFormData(prev => ({
       ...prev,
-      [name]: name === 'price' ? parseFloat(value) : value
+      [name]: name === 'price' ? parseFloat(value as string) : value
     }));
   };
 
@@ -111,6 +113,30 @@ const EditEventModal: React.FC<EditEventModalProps> = ({ event, onClose, onSave 
                 required
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">Ticket URL (e.g. Eventbrite)</label>
+            <input 
+              type="url"
+              name="ticketUrl"
+              value={formData.ticketUrl ?? ''}
+              onChange={handleChange}
+              placeholder="https://www.eventbrite.com/..."
+              className="w-full bg-slate-800 border border-slate-700 rounded-2xl p-4 text-white focus:ring-2 focus:ring-cyan-500 outline-none placeholder-slate-500"
+            />
+          </div>
+
+          <div className="flex items-center gap-3">
+            <input 
+              type="checkbox"
+              id="sponsored"
+              name="sponsored"
+              checked={!!formData.sponsored}
+              onChange={handleChange}
+              className="w-5 h-5 rounded border-slate-600 bg-slate-800 text-cyan-500 focus:ring-cyan-500"
+            />
+            <label htmlFor="sponsored" className="text-sm font-bold text-slate-300">Sponsored event (show badge and pin in list)</label>
           </div>
 
           <div className="pt-4 flex gap-4">

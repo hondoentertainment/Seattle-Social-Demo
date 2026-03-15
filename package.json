@@ -6,17 +6,37 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "seed:events": "tsx scripts/seedEvents.ts",
+    "generate:pwa-icons": "node scripts/generate-pwa-icons.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@google/genai": "^1.37.0",
+    "@stripe/stripe-js": "^4.8.0",
+    "firebase": "^12.10.0",
+    "firebase-admin": "^13.0.0",
+    "leaflet": "^1.9.4",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
-    "@google/genai": "^1.37.0"
+    "react-leaflet": "^4.2.1",
+    "stripe": "^17.4.0",
+    "web-push": "^3.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.49.0",
+    "@types/leaflet": "^1.9.8",
     "@types/node": "^22.14.0",
     "@vitejs/plugin-react": "^5.0.0",
+    "dotenv": "^16.4.5",
+    "jsdom": "^25.0.0",
+    "tsx": "^4.19.2",
     "typescript": "~5.8.2",
-    "vite": "^6.2.0"
+    "vite": "^6.2.0",
+    "vite-plugin-pwa": "^0.21.1",
+    "vitest": "^2.1.0",
+    "pngjs": "^7.0.0"
   }
 }

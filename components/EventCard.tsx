@@ -2,6 +2,8 @@
 import React, { useState } from 'react';
 import { Event, Coordinates, UserRole } from '../types';
 import FomoIndicator from './FomoIndicator';
+import { analytics } from '../services/analytics';
+import { COPY } from '../copy';
 
 interface EventCardProps {
   event: Event;
@@ -84,8 +86,13 @@ const EventCard: React.FC<EventCardProps> = ({ event, onClick, isSaved, onSave, 
         )}
         
         {/* Overlays */}
-        <div className="absolute top-4 left-4 z-20">
+        <div className="absolute top-4 left-4 z-20 flex flex-wrap gap-2">
           <FomoIndicator score={event.fomoScore} size="sm" showLabel={false} />
+          {event.sponsored && (
+            <span className="px-2 py-1 bg-amber-500/90 text-slate-900 text-[10px] font-black uppercase tracking-wider rounded-lg">
+              Sponsored
+            </span>
+          )}
         </div>
         
         <div className="absolute top-4 right-4 flex gap-2 z-20">
@@ -168,7 +175,7 @@ const EventCard: React.FC<EventCardProps> = ({ event, onClick, isSaved, onSave, 
           )}
         </div>
         
-        <div className="flex items-center justify-between pt-4 border-t border-slate-700 mt-auto">
+        <div className="flex items-center justify-between pt-4 border-t border-slate-700 mt-auto gap-2">
           <div className="flex flex-col">
             <span className="text-xs text-slate-500 uppercase font-bold tracking-tighter">Date</span>
             <span className="text-sm text-slate-200">{new Date(event.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} @ {event.time}</span>
@@ -177,6 +184,17 @@ const EventCard: React.FC<EventCardProps> = ({ event, onClick, isSaved, onSave, 
             <span className="text-xs text-slate-500 uppercase font-bold tracking-tighter">Tickets</span>
             <span className="text-sm font-bold text-slate-100">{event.price === 0 ? 'FREE' : `$${event.price}`}</span>
           </div>
+          {event.ticketUrl && (
+            <a
+              href={event.ticketUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => { e.stopPropagation(); analytics.getTicketsClick(event.id); }}
+              className="px-4 py-2 bg-cyan-500 text-slate-900 text-xs font-black rounded-xl hover:bg-cyan-400 transition-colors uppercase tracking-wider shrink-0"
+            >
+              {COPY.getTicketsShort}
+            </a>
+          )}
         </div>
       </div>
     </div>
