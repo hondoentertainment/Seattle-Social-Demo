@@ -10,10 +10,15 @@ service cloud.firestore {
       return isAuth() && request.auth.uid == uid;
     }
 
-    // Users: read own, write own; read others' public profile for search (name, email, username)
+    // Users: read own (only if not suspended), read others only if not suspended; suspended users cannot read/write
     match /users/{uid} {
-      allow read: if isAuth();
-      allow create, update, delete: if isOwner(uid);
+      allow read: if isAuth() && (
+        (request.auth.uid == uid && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('suspended', false) != true)
+        || (request.auth.uid != uid && resource.data.get('suspended', false) != true)
+      );
+      allow create: if isAuth() && request.auth.uid == uid;
+      allow update: if isAdmin() || (isOwner(uid) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('suspended', false) != true);
+      allow delete: if isOwner(uid) || isAdmin();
     }
 
     // Helper: requester is admin (user doc must exist and role == ADMIN)
@@ -22,10 +27,17 @@ service cloud.firestore {
       return isAuth() && exists(path) && get(path).data.role == 'ADMIN';
     }
 
-    // Events: authenticated read; create/update/delete only for admins
+    // Events: authenticated read; create/update/delete for admin or event organizer
     match /events/{eventId} {
       allow read: if isAuth();
-      allow create, update, delete: if isAdmin();
+      allow create: if isAdmin() || (isAuth() && request.resource.data.organizerId == request.auth.uid);
+      allow update, delete: if isAdmin() || (isAuth() && resource.data.organizerId == request.auth.uid);
+    }
+
+    // Event staging (partner imports): readable and deletable by admin; create only via server (cron)
+    match /eventStaging/{stagingId} {
+      allow read, delete: if isAdmin();
+      allow create: if false;
     }
 
     // Friend requests: from/to current user
@@ -58,6 +70,34 @@ service cloud.firestore {
       allow create: if isAuth() && request.resource.data.fromUid == request.auth.uid;
       allow update: if isAuth() && resource.data.toUid == request.auth.uid;
       allow delete: if isAuth();
+    }
+
+    // Reports: create if reporter is self; either eventId or userId must be set
+    match /reports/{reportId} {
+      allow create: if isAuth()
+        && request.resource.data.reporterUid == request.auth.uid
+        && (request.resource.data.eventId != null || request.resource.data.userId != null);
+      allow read, delete: if isAdmin();
+      allow update: if false;
+    }
+
+    // Referral codes: doc id = code, field uid = inviter. Read by any authenticated user (for signup ref lookup). Create only when uid equals current user.
+    match /referralCodes/{code} {
+      allow read: if isAuth();
+      allow create: if isAuth() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Feature flags (single doc config/featureFlags): read by authenticated, write by admin only. Admins edit to run A/B tests (e.g. premiumCopyV2, ctaText).
+    match /config/featureFlags {
+      allow read: if isAuth();
+      allow write: if isAdmin();
+    }
+
+    // Event feedback (interest refinement): user can create own docs only.
+    match /eventFeedback/{feedbackId} {
+      allow create: if isAuth() && request.resource.data.userId == request.auth.uid;
+      allow read, update, delete: if isAuth() && resource.data.userId == request.auth.uid;
     }
   }
 }

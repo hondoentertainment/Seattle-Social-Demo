@@ -34,6 +34,8 @@ const SEED_EVENTS = [
     attendees: 450,
     friendAttendees: ['Taylor', 'Chris'],
     tags: ['Electronic', 'Rooftop', 'Nightlife'],
+    verifiedVenue: true,
+    verified: true,
   },
   {
     title: 'Ballard Brewery Crawl: Winter Edition',
@@ -103,6 +105,8 @@ const SEED_EVENTS = [
     attendees: 40,
     friendAttendees: ['Morgan'],
     tags: ['Fine Dining', 'Exclusivity', 'Queen Anne'],
+    verifiedVenue: true,
+    verified: true,
   },
 ];
 

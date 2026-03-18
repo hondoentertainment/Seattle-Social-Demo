@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { User } from '../types';
 import { getOrCreateUserProfile, updateUserProfile } from '../lib/userProfile';
+import { getAndClearStoredRefCode, ensureUserReferralCode } from '../lib/referral';
+import { analytics } from '../services/analytics';
 
 export function useUserProfile(
   uid: string | undefined,
@@ -18,8 +20,18 @@ export function useUserProfile(
       return;
     }
     setLoading(true);
-    getOrCreateUserProfile(uid, email, displayName, photoURL)
-      .then(setProfile)
+    const refCode = getAndClearStoredRefCode();
+    getOrCreateUserProfile(uid, email, displayName, photoURL, refCode ?? undefined)
+      .then(async (profile) => {
+        setProfile(profile);
+        if (refCode && profile.referredBy) analytics.referralSignup();
+        if (!profile.referralCode) {
+          const code = await ensureUserReferralCode(uid, profile.referralCode, (updates) =>
+            updateUserProfile(uid, updates)
+          );
+          if (code) setProfile((prev) => (prev ? { ...prev, referralCode: code } : null));
+        }
+      })
       .finally(() => setLoading(false));
   }, [uid, email, displayName, photoURL]);
 

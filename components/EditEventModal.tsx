@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { Event, Neighborhood } from '../types';
 import { NEIGHBORHOODS, CATEGORIES } from '../constants';
+import { COPY } from '../copy';
 
 interface EditEventModalProps {
   event: Event;
@@ -137,6 +138,28 @@ const EditEventModal: React.FC<EditEventModalProps> = ({ event, onClose, onSave 
               className="w-5 h-5 rounded border-slate-600 bg-slate-800 text-cyan-500 focus:ring-cyan-500"
             />
             <label htmlFor="sponsored" className="text-sm font-bold text-slate-300">Sponsored event (show badge and pin in list)</label>
+          </div>
+          <div className="flex items-center gap-3">
+            <input 
+              type="checkbox"
+              id="verifiedVenue"
+              name="verifiedVenue"
+              checked={!!formData.verifiedVenue}
+              onChange={handleChange}
+              className="w-5 h-5 rounded border-slate-600 bg-slate-800 text-cyan-500 focus:ring-cyan-500"
+            />
+            <label htmlFor="verifiedVenue" className="text-sm font-bold text-slate-300">{COPY.verifiedVenue}</label>
+          </div>
+          <div className="flex items-center gap-3">
+            <input 
+              type="checkbox"
+              id="verified"
+              name="verified"
+              checked={!!formData.verified}
+              onChange={handleChange}
+              className="w-5 h-5 rounded border-slate-600 bg-slate-800 text-cyan-500 focus:ring-cyan-500"
+            />
+            <label htmlFor="verified" className="text-sm font-bold text-slate-300">{COPY.seattleSocialVerified}</label>
           </div>
 
           <div className="pt-4 flex gap-4">

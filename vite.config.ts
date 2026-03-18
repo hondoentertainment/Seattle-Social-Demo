@@ -63,6 +63,20 @@ export default defineConfig(({ mode }) => {
         alias: {
           '@': path.resolve(__dirname, '.'),
         }
-      }
+      },
+      build: {
+        rollupOptions: {
+          output: {
+            manualChunks: (id) => {
+              if (id.includes('node_modules')) {
+                if (id.includes('firebase') || id.includes('@firebase')) return 'firebase';
+                if (id.includes('react-dom') || id.includes('react-router') || id.includes('scheduler') || id.includes('react/')) return 'react-vendor';
+                if (id.includes('leaflet') || id.includes('react-leaflet')) return 'leaflet';
+                if (id.includes('@sentry')) return 'sentry';
+              }
+            },
+          },
+        },
+      },
     };
 });

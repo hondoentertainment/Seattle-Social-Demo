@@ -13,6 +13,8 @@ import { auth, db } from '../lib/firebase';
 import type { User as AppUser } from '../types';
 import { MembershipTier, UserRole } from '../types';
 import { NEIGHBORHOODS } from '../constants';
+import { getAndClearStoredRefCode, getUidByReferralCode } from '../lib/referral';
+import { analytics } from '../services/analytics';
 
 interface AuthContextValue {
   currentUser: FirebaseUser | null;
@@ -31,7 +33,13 @@ const DEFAULT_GEOPREFERENCES = {
   radiusInMiles: 5,
 };
 
-function buildDefaultUserProfile(uid: string, email: string, displayName: string | null, photoURL: string | null): Omit<AppUser, 'id'> & { id: string } {
+function buildDefaultUserProfile(
+  uid: string,
+  email: string,
+  displayName: string | null,
+  photoURL: string | null,
+  referredBy?: string
+): Omit<AppUser, 'id'> & { id: string } {
   return {
     id: uid,
     name: displayName || email.split('@')[0] || 'User',
@@ -44,6 +52,8 @@ function buildDefaultUserProfile(uid: string, email: string, displayName: string
     eventsAttended: [],
     eventsSaved: [],
     geopreferences: DEFAULT_GEOPREFERENCES,
+    onboardingComplete: false,
+    ...(referredBy && referredBy !== uid && { referredBy }),
   };
 }
 
@@ -65,8 +75,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signUp = async (email: string, password: string, displayName?: string) => {
     const cred = await createUserWithEmailAndPassword(auth, email, password);
-    const profile = buildDefaultUserProfile(cred.user.uid, email, displayName || null, cred.user.photoURL || null);
+    const refCode = getAndClearStoredRefCode();
+    let referredBy: string | undefined;
+    if (refCode) {
+      const inviterUid = await getUidByReferralCode(refCode);
+      if (inviterUid && inviterUid !== cred.user.uid) referredBy = inviterUid;
+    }
+    const profile = buildDefaultUserProfile(cred.user.uid, email, displayName || null, cred.user.photoURL || null, referredBy);
     await setDoc(doc(db, 'users', cred.user.uid), profile);
+    if (referredBy) analytics.referralSignup();
   };
 
   const signInWithGoogle = async () => {
@@ -76,13 +93,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const ref = doc(db, 'users', uid);
     const snap = await getDoc(ref);
     if (!snap.exists()) {
+      const refCode = getAndClearStoredRefCode();
+      let referredBy: string | undefined;
+      if (refCode) {
+        const inviterUid = await getUidByReferralCode(refCode);
+        if (inviterUid && inviterUid !== uid) referredBy = inviterUid;
+      }
       const profile = buildDefaultUserProfile(
         uid,
         result.user.email || '',
         result.user.displayName || null,
-        result.user.photoURL || null
+        result.user.photoURL || null,
+        referredBy
       );
       await setDoc(ref, profile);
+      if (referredBy) analytics.referralSignup();
     }
   };
 

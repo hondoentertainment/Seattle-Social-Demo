@@ -7,7 +7,8 @@ export enum MembershipTier {
 
 export enum UserRole {
   USER = 'USER',
-  ADMIN = 'ADMIN'
+  ADMIN = 'ADMIN',
+  ORGANIZER = 'ORGANIZER'
 }
 
 export type Neighborhood = 'Capitol Hill' | 'Ballard' | 'Fremont' | 'Queen Anne' | 'University District' | 'Belltown' | 'West Seattle';
@@ -47,6 +48,31 @@ export interface Event {
   ticketUrl?: string;
   /** When true, show "Sponsored" badge and optionally pin/highlight in lists. */
   sponsored?: boolean;
+  /** When true, event is hidden from discovery (e.g. after moderation). */
+  hidden?: boolean;
+  /** When true, show "Verified venue" badge. */
+  verifiedVenue?: boolean;
+  /** When true, show "Seattle Social verified" badge. */
+  verified?: boolean;
+  /** When the fomoScore was last computed (epoch ms). */
+  fomoScoreUpdatedAt?: number;
+  /** Previous fomoScore before last update (for FOMO spike detection in cron). */
+  fomoScorePrevious?: number;
+  /** UID of the user who created/manages this event (organizer). When set, that user can edit/delete. */
+  organizerId?: string;
+}
+
+/** Report category for events or users */
+export type ReportCategory = 'spam' | 'inappropriate' | 'wrong_info' | 'other';
+
+export interface Report {
+  eventId?: string;
+  userId?: string;
+  reporterUid: string;
+  reporterName?: string;
+  category: ReportCategory;
+  reason?: string;
+  createdAt: number;
 }
 
 export interface User {
@@ -65,6 +91,28 @@ export interface User {
   /** UIDs of accepted friends */
   friends?: string[];
   geopreferences: Geopreferences;
+  /** When true, user has completed first-time onboarding (interests, location, optional find friends). */
+  onboardingComplete?: boolean;
+  /** UID of the user who referred this user (inviter). Set on signup or first profile save when ?ref=CODE is used. */
+  referredBy?: string;
+  /** Unique code for this user to share (e.g. short random string). Used in invite link ?ref=CODE. */
+  referralCode?: string;
+  /** When set, user was warned by moderation (epoch ms). */
+  warnedAt?: number;
+  /** When true, user is suspended and should not access the service. */
+  suspended?: boolean;
+  /** Push notification preferences. If undefined, all are treated as true (reminders, friendActivity, fomoAlerts). */
+  pushPreferences?: {
+    reminders?: boolean;
+    friendActivity?: boolean;
+    fomoAlerts?: boolean;
+  };
+  /** When true, user can create and manage their own events (organizer portal). */
+  isOrganizer?: boolean;
+  /** Epoch ms until when user has Premium via referral reward (alternative to Stripe). */
+  premiumUntil?: number;
+  /** UIDs of referred users for whom the referrer has already received reward (1 month Premium). */
+  referredUsersRewarded?: string[];
 }
 
 /** Incoming/outgoing friend request */
@@ -124,3 +172,4 @@ export interface EventInvite {
   status: 'pending' | 'accepted' | 'declined';
   createdAt: number;
 }
+

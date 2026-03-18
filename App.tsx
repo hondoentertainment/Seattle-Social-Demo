@@ -1,21 +1,39 @@
 import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
+import { Routes, Route, useNavigate, useLocation, Link } from 'react-router-dom';
 import { MembershipTier, User, Event, Neighborhood, Coordinates, Geopreferences, UserRole } from './types';
-import { CATEGORIES, NEIGHBORHOODS } from './constants';
+import { CATEGORIES, NEIGHBORHOODS, NEIGHBORHOODS_WITH_PAGES, neighborhoodToSlug } from './constants';
 import { useAuth } from './context/AuthContext';
 import { useUserProfile } from './hooks/useUserProfile';
-import { subscribeEvents, updateEvent, createEvent } from './lib/events';
+import { subscribeEvents, updateEvent, createEvent, getEvents, getEventsByOrganizer, deleteEvent } from './lib/events';
+import { getEffectiveTier, updateOtherUserProfile } from './lib/userProfile';
 import Layout from './components/Layout';
 import EventCard from './components/EventCard';
-import EventDetail from './components/EventDetail';
+import EventDetailView from './components/EventDetailView';
 import EditEventModal from './components/EditEventModal';
 import AuthScreen from './components/AuthScreen';
 import FindFriends from './components/FindFriends';
 import FriendRequests from './components/FriendRequests';
 import FriendsList from './components/FriendsList';
+import ReportsView from './components/ReportsView';
+import ImportEventsModal from './components/ImportEventsModal';
+import PrivacyPolicy from './components/PrivacyPolicy';
+import TermsOfService from './components/TermsOfService';
+import TrustExplainer from './components/TrustExplainer';
 import FeedView from './components/FeedView';
 import InviteFriendsModal from './components/InviteFriendsModal';
+import EventFeedbackModal from './components/EventFeedbackModal';
 import EventInvites from './components/EventInvites';
+import OnboardingView from './components/OnboardingView';
+import NeighborhoodView from './components/NeighborhoodView';
+import HelpView from './components/HelpView';
+import StagingView from './components/StagingView';
+import StatusView from './components/StatusView';
+import PullToRefresh from './components/PullToRefresh';
+import EventGridSkeleton from './components/skeletons/EventGridSkeleton';
+import FeedSkeleton from './components/skeletons/FeedSkeleton';
+import ProfileSkeleton from './components/skeletons/ProfileSkeleton';
 import { getPersonalizedRecommendation, getRecommendedEvents } from './services/geminiService';
+import { getCollaborativeRecommendations } from './lib/recommendations';
 import {
   getFriends,
   getFriendsWithDetails,
@@ -28,8 +46,6 @@ import {
   getFeed,
   addActivity,
   addEventRsvp,
-  getFriendAttendeeNames,
-  getGoingWithNames,
   createEventGroup,
   sendEventInvite,
 } from './services/socialService';
@@ -38,10 +54,25 @@ import { createCheckoutSession, verifyCheckoutSession } from './services/stripeS
 import { enableNotifications, getPermission, isSupported } from './services/pushService';
 const MapView = lazy(() => import('./components/MapView'));
 import { getGoogleCalendarUrl, downloadIcsForEvent } from './lib/calendar';
+import { persistRefCodeFromUrl, getInvitedCount } from './lib/referral';
+import { useFeatureFlags } from './services/featureFlags';
 import { analytics } from './services/analytics';
 import { COPY } from './copy';
 
 const PREMIUM_STORAGE_KEY = 'seattle_social_premium_tier';
+const RECENTLY_VIEWED_KEY = 'seattle_social_recently_viewed';
+const MAX_RECENTLY_VIEWED = 50;
+
+function getRecentlyViewedFromStorage(): string[] {
+  try {
+    const raw = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(RECENTLY_VIEWED_KEY) : null;
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, MAX_RECENTLY_VIEWED) : [];
+  } catch {
+    return [];
+  }
+}
 
 const DEFAULT_NEW_EVENT: Event = {
   id: '',
@@ -60,6 +91,8 @@ const DEFAULT_NEW_EVENT: Event = {
   attendees: 0,
   friendAttendees: [],
   tags: [],
+  verifiedVenue: false,
+  verified: false,
 };
 
 const App: React.FC = () => {
@@ -71,12 +104,43 @@ const App: React.FC = () => {
     currentUser?.photoURL ?? null
   );
   const user = userProfile ?? null;
+  const { flags: featureFlags } = useFeatureFlags();
 
+  const navigate = useNavigate();
+  const location = useLocation();
   const [view, setView] = useState<string>('discover');
   const [events, setEvents] = useState<Event[]>([]);
-  const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
+  const [eventsLoading, setEventsLoading] = useState(true);
   const [editingEvent, setEditingEvent] = useState<Event | null>(null);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [exportLoading, setExportLoading] = useState(false);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [myEvents, setMyEvents] = useState<Event[]>([]);
+  const [myEventsLoading, setMyEventsLoading] = useState(false);
+
+  const onSelectEvent = useCallback((event: Event) => navigate(`/event/${event.id}`), [navigate]);
+  const isOrganizer = (user?.role === UserRole.ORGANIZER || user?.isOrganizer) ?? false;
   const [mapViewOpen, setMapViewOpen] = useState(false);
+
+  const uid = currentUser?.uid ?? user?.id ?? '';
+
+  const refreshDiscover = useCallback(() => {
+    setEventsLoading(true);
+    return new Promise<void>((resolve) => setTimeout(() => {
+      setEventsLoading(false);
+      resolve();
+    }, 600));
+  }, []);
+
+  const refreshFeed = useCallback(() => {
+    if (!uid) return Promise.resolve();
+    setFeedLoading(true);
+    return getFeed(uid).then((list) => {
+      setFeedActivities(list);
+      setFeedLoading(false);
+    });
+  }, [uid]);
   
   // Filters
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
@@ -87,8 +151,10 @@ const App: React.FC = () => {
   const [isLoadingRec, setIsLoadingRec] = useState(false);
   const [checkoutLoading, setCheckoutLoading] = useState<'monthly' | 'annual' | null>(null);
   const [recommendedEvents, setRecommendedEvents] = useState<Event[]>([]);
+  const [recommendedCollaborativeCount, setRecommendedCollaborativeCount] = useState(0);
   const [isLoadingRecommended, setIsLoadingRecommended] = useState(false);
   const [showDiscoverChat, setShowDiscoverChat] = useState(false);
+  const [recentlyViewedEventIds, setRecentlyViewedEventIds] = useState<string[]>(() => getRecentlyViewedFromStorage());
 
   // Social: friends, requests, feed, invite modal
   const [friendUids, setFriendUids] = useState<string[]>([]);
@@ -98,21 +164,45 @@ const App: React.FC = () => {
   const [feedLoading, setFeedLoading] = useState(false);
   const [friendSearchResults, setFriendSearchResults] = useState<Array<{ id: string; name: string; email: string; username?: string; avatar?: string }>>([]);
   const [inviteModalEvent, setInviteModalEvent] = useState<Event | null>(null);
-  const [eventDetailFriendNames, setEventDetailFriendNames] = useState<string[]>([]);
-  const [eventDetailGoingWith, setEventDetailGoingWith] = useState<string[]>([]);
   const [eventAttendeeUids, setEventAttendeeUids] = useState<string[]>([]);
   const [eventInvites, setEventInvites] = useState<Array<{ id: string; eventId: string; fromName: string; groupName?: string }>>([]);
+  const [invitedCount, setInvitedCount] = useState(0);
+  const [eventIdForFeedback, setEventIdForFeedback] = useState<string | null>(null);
   const [notificationMessage, setNotificationMessage] = useState<string | null>(null);
   const [notificationLoading, setNotificationLoading] = useState(false);
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | null>(() =>
     typeof Notification !== 'undefined' ? Notification.permission : null
   );
 
+  // Persist ?ref= referral code from URL to sessionStorage for use after signup
+  useEffect(() => {
+    persistRefCodeFromUrl();
+  }, []);
+
+  const addRecentlyViewed = useCallback((eventId: string) => {
+    setRecentlyViewedEventIds((prev) => {
+      const next = [eventId, ...prev.filter((id) => id !== eventId)].slice(0, MAX_RECENTLY_VIEWED);
+      try {
+        if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(RECENTLY_VIEWED_KEY, JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+  }, []);
+
   // Firestore events subscription
   useEffect(() => {
-    const unsub = subscribeEvents(setEvents);
+    const unsub = subscribeEvents((nextEvents) => {
+      setEvents(nextEvents);
+      setEventsLoading(false);
+    });
     return unsub;
   }, []);
+
+  const showOnboarding =
+    !!currentUser &&
+    !!userProfile &&
+    !!user &&
+    ((userProfile.interests?.length ?? 0) < 2 || userProfile.onboardingComplete !== true);
 
   // Geolocation handling (persist to Firestore)
   useEffect(() => {
@@ -145,16 +235,52 @@ const App: React.FC = () => {
   }, [user?.interests, user?.neighborhood]);
 
   useEffect(() => {
+    if (user?.suspended) {
+      signOut();
+    }
+  }, [user?.suspended, signOut]);
+
+  useEffect(() => {
     if (!user || user.interests.length === 0) {
       setRecommendedEvents([]);
+      setRecommendedCollaborativeCount(0);
       return;
     }
     setIsLoadingRecommended(true);
-    getRecommendedEvents(user.interests, events, 4).then((list) => {
-      setRecommendedEvents(list);
+    const uid = user.id;
+    const hasAttended = (user.eventsAttended?.length ?? 0) > 0;
+    const savedSet = new Set(user.eventsSaved ?? []);
+    const recentlyViewedSet = new Set(recentlyViewedEventIds);
+    Promise.all([
+      hasAttended
+        ? getCollaborativeRecommendations(uid, user.eventsAttended ?? [], events, 3)
+        : Promise.resolve([]),
+      getRecommendedEvents(user.interests, events, 4),
+    ]).then(([collaborative, gemini]) => {
+      const seen = new Set<string>();
+      const merged: Event[] = [];
+      for (const e of collaborative) {
+        if (!seen.has(e.id)) {
+          seen.add(e.id);
+          merged.push(e);
+        }
+      }
+      for (const e of gemini) {
+        if (!seen.has(e.id)) {
+          seen.add(e.id);
+          merged.push(e);
+        }
+      }
+      // Session/recency boost: events in user's eventsSaved or recently viewed in this session
+      // (recentlyViewedEventIds from state/sessionStorage) are ordered higher in "Recommended for you".
+      const boosted = merged.filter((e) => savedSet.has(e.id) || recentlyViewedSet.has(e.id));
+      const rest = merged.filter((e) => !savedSet.has(e.id) && !recentlyViewedSet.has(e.id));
+      const ordered = [...boosted, ...rest].slice(0, 6);
+      setRecommendedCollaborativeCount(collaborative.length);
+      setRecommendedEvents(ordered);
       setIsLoadingRecommended(false);
     });
-  }, [user?.interests, events]);
+  }, [user?.id, user?.interests, user?.eventsAttended, user?.eventsSaved, events, recentlyViewedEventIds]);
 
   // After Stripe checkout success: verify session and set premium (persist to Firestore)
   useEffect(() => {
@@ -178,7 +304,6 @@ const App: React.FC = () => {
       });
   }, []);
 
-  const uid = currentUser?.uid ?? user?.id ?? '';
   const [friendsWithDetails, setFriendsWithDetails] = useState<Array<{ uid: string; name: string; avatar?: string }>>([]);
   const refreshFriends = useCallback(async () => {
     if (!uid) return;
@@ -200,6 +325,7 @@ const App: React.FC = () => {
       getInvitesForUser(uid).then((invites) =>
         setEventInvites(invites.map((i) => ({ id: i.id, eventId: i.eventId, fromName: i.fromName, groupName: i.groupName })))
       );
+      getInvitedCount(uid).then(setInvitedCount);
     }
   }, [view, uid, refreshFriends]);
 
@@ -214,14 +340,14 @@ const App: React.FC = () => {
   }, [view, uid]);
 
   useEffect(() => {
-    if (!selectedEvent || !uid) {
-      setEventDetailFriendNames([]);
-      setEventDetailGoingWith([]);
-      return;
+    if (view === 'myEvents' && uid) {
+      setMyEventsLoading(true);
+      getEventsByOrganizer(uid).then((list) => {
+        setMyEvents(list);
+        setMyEventsLoading(false);
+      });
     }
-    getFriendAttendeeNames(selectedEvent.id, friendUids).then(setEventDetailFriendNames);
-    getGoingWithNames(selectedEvent.id, uid).then(setEventDetailGoingWith);
-  }, [selectedEvent?.id, uid, friendUids]);
+  }, [view, uid]);
 
   useEffect(() => {
     if (!inviteModalEvent) {
@@ -256,6 +382,10 @@ const App: React.FC = () => {
 
   const handleToggleSave = (id: string) => {
     if (!user) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      alert(COPY.offlineRsvpSaveDisabled);
+      return;
+    }
     const isAdding = !user.eventsSaved.includes(id);
     const next = isAdding ? [...user.eventsSaved, id] : user.eventsSaved.filter(sid => sid !== id);
     updateProfile({ eventsSaved: next });
@@ -263,32 +393,116 @@ const App: React.FC = () => {
     if (event && isAdding) {
       addActivity(uid, user.name, user.avatar, 'saved', id, event.title, event.date, event.neighborhood);
     }
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate(10);
+    }
     analytics.save(id, isAdding ? 'add' : 'remove');
   };
 
-  const handleRsvp = (id: string) => {
+  const handleRsvp = async (id: string) => {
     if (!user || user.eventsAttended.includes(id)) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      alert(COPY.offlineRsvpSaveDisabled);
+      return;
+    }
+    const wasFirstRsvp = user.eventsAttended.length === 0;
     updateProfile({ eventsAttended: [...user.eventsAttended, id] });
     addEventRsvp(id, uid, user.name, user.avatar);
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate(10);
+    }
     const event = events.find((e) => e.id === id);
     if (event) {
       addActivity(uid, user.name, user.avatar, 'rsvp', id, event.title, event.date, event.neighborhood);
     }
     analytics.rsvp(id);
-    alert('RSVP Confirmed! See you there.');
+    setEventIdForFeedback(id);
+    if (wasFirstRsvp && user.referredBy && currentUser) {
+      try {
+        const token = await currentUser.getIdToken();
+        const res = await fetch(`${getApiBase()}/api/referral-reward`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        });
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          if (data.granted) {
+            // Referrer was granted 1 month Premium; optional toast for referrer is shown when they load app
+            console.log(COPY.referralRewardEarned);
+          }
+        }
+      } catch (_) {
+        // Non-blocking; referral reward can be retried server-side if needed
+      }
+    }
+    alert(COPY.rsvpConfirmed);
   };
+
+  const getApiBase = () => {
+    const base = import.meta.env.VITE_API_URL;
+    if (base && typeof base === 'string') return base.replace(/\/$/, '');
+    return window.location.origin;
+  };
+
+  const handleExportData = useCallback(async () => {
+    if (!currentUser) return;
+    setExportLoading(true);
+    try {
+      const token = await currentUser.getIdToken();
+      const res = await fetch(`${getApiBase()}/api/export-user-data`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `seattle-social-data-${Date.now()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      alert(COPY.exportDataSuccess);
+    } catch (e) {
+      alert(COPY.exportDataError);
+    } finally {
+      setExportLoading(false);
+    }
+  }, [currentUser]);
+
+  const handleDeleteAccount = useCallback(async () => {
+    if (!currentUser) return;
+    setDeleteLoading(true);
+    try {
+      const token = await currentUser.getIdToken();
+      const res = await fetch(`${getApiBase()}/api/delete-account`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || res.statusText);
+      }
+      setShowDeleteConfirm(false);
+      await signOut();
+      alert(COPY.deleteAccountSuccess);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : COPY.somethingWrong);
+    } finally {
+      setDeleteLoading(false);
+    }
+  }, [currentUser, signOut]);
 
   const handleSaveEditedEvent = async (updatedEvent: Event) => {
     if (updatedEvent.id) {
       await updateEvent(updatedEvent.id, updatedEvent);
     } else {
       const { id: _id, ...payload } = updatedEvent;
-      await createEvent(payload as Omit<Event, 'id'>);
+      const isOrganizer = user?.role === UserRole.ORGANIZER || user?.isOrganizer;
+      const toCreate = isOrganizer && user
+        ? { ...payload, organizerId: user.id }
+        : payload;
+      await createEvent(toCreate as Omit<Event, 'id'>);
     }
     setEditingEvent(null);
-    if (selectedEvent?.id === updatedEvent.id) {
-      setSelectedEvent(updatedEvent);
-    }
   };
 
   const updateGeopreference = (key: keyof Geopreferences, value: unknown) => {
@@ -318,14 +532,14 @@ const App: React.FC = () => {
             <button
               type="button"
               onClick={() => { setView('discover'); document.getElementById('discover-grid')?.scrollIntoView({ behavior: 'smooth' }); }}
-              className="px-8 py-4 bg-white text-slate-950 font-black rounded-2xl hover:bg-cyan-400 hover:scale-105 transition-all"
+              className="min-h-[44px] min-w-[44px] px-8 py-4 bg-white text-slate-950 font-black rounded-2xl hover:bg-cyan-400 hover:scale-105 transition-all"
             >
               {COPY.heroCtaPrimary.toUpperCase()}
             </button>
             <button
               type="button"
               onClick={() => setView('profile')}
-              className="px-8 py-4 bg-slate-800 text-white font-black rounded-2xl hover:bg-slate-700 transition-all border border-slate-700"
+              className="min-h-[44px] min-w-[44px] px-8 py-4 bg-slate-800 text-white font-black rounded-2xl hover:bg-slate-700 transition-all border border-slate-700"
             >
               {COPY.heroCtaSecondary.toUpperCase()}
             </button>
@@ -350,14 +564,25 @@ const App: React.FC = () => {
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
-          <div className="flex gap-4 w-full md:w-auto overflow-x-auto pb-2 md:pb-0 scrollbar-hide">
+          <div className="flex gap-4 w-full md:w-auto overflow-x-auto pb-2 md:pb-0 scrollbar-hide items-center">
+            <label htmlFor="neighborhood-filter" className="sr-only">Filter by neighborhood</label>
             <select 
+              id="neighborhood-filter"
               value={neighborhoodFilter}
               onChange={(e) => setNeighborhoodFilter(e.target.value as Neighborhood | 'All')}
-              className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-slate-300 outline-none focus:ring-2 focus:ring-cyan-500 min-w-[140px]"
+              aria-label="Filter by neighborhood"
+              className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-slate-300 outline-none focus:ring-2 focus:ring-cyan-500 focus-visible:ring-2 min-w-[140px]"
             >
               {NEIGHBORHOODS.map(n => <option key={n} value={n}>{n}</option>)}
             </select>
+            {neighborhoodFilter !== 'All' && (
+              <Link
+                to={`/neighborhood/${neighborhoodToSlug(neighborhoodFilter)}`}
+                className="min-h-[44px] min-w-[44px] inline-flex items-center px-4 py-2 text-cyan-400 font-bold hover:underline text-sm"
+              >
+                {COPY.viewAllInNeighborhood.replace('{name}', neighborhoodFilter)}
+              </Link>
+            )}
           </div>
         </div>
         
@@ -366,7 +591,7 @@ const App: React.FC = () => {
             <button
               key={cat}
               onClick={() => setCategoryFilter(cat)}
-              className={`whitespace-nowrap px-6 py-2 rounded-full text-xs font-bold uppercase tracking-widest transition-all ${
+              className={`whitespace-nowrap min-h-[44px] min-w-[44px] px-6 py-2 rounded-full text-xs font-bold uppercase tracking-widest transition-all ${
                 categoryFilter === cat 
                   ? 'bg-cyan-500 text-slate-900 shadow-lg shadow-cyan-500/20' 
                   : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
@@ -376,13 +601,48 @@ const App: React.FC = () => {
             </button>
           ))}
         </div>
+        <div className="mt-6 pt-4 border-t border-slate-800">
+          <h4 className="text-xs font-bold uppercase tracking-widest text-slate-500 mb-3">{COPY.exploreNeighborhoods}</h4>
+          <div className="flex flex-wrap gap-2">
+            {NEIGHBORHOODS_WITH_PAGES.map((n) => (
+              <Link
+                key={n}
+                to={`/neighborhood/${neighborhoodToSlug(n)}`}
+                className="min-h-[44px] min-w-[44px] inline-flex items-center px-4 py-2 rounded-full bg-slate-900 border border-slate-800 text-slate-300 text-sm font-medium hover:bg-slate-800 hover:text-cyan-400 transition-colors"
+              >
+                {n}
+              </Link>
+            ))}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 mt-4 text-xs">
+          <button
+            type="button"
+            onClick={() => { window.location.hash = COPY.howWePickEventsUrl.startsWith('#') ? COPY.howWePickEventsUrl.slice(1) : COPY.howWePickEventsUrl; setView('trust'); }}
+            className="min-h-[44px] min-w-[44px] inline-flex items-center text-slate-500 hover:text-cyan-400 transition-colors"
+          >
+            {COPY.howWePickEvents}
+          </button>
+          <span className="text-slate-700">·</span>
+          <button
+            type="button"
+            onClick={() => { window.location.hash = COPY.howFomoCalculatedUrl.startsWith('#') ? COPY.howFomoCalculatedUrl.slice(1) : COPY.howFomoCalculatedUrl; setView('trust'); }}
+            className="min-h-[44px] min-w-[44px] inline-flex items-center text-slate-500 hover:text-cyan-400 transition-colors"
+          >
+            {COPY.howFomoCalculated}
+          </button>
+        </div>
       </div>
 
       {/* Recommended for you - when user has interests */}
       {user.interests.length > 0 && (
         <section>
-          <h3 className="text-2xl font-black tracking-tight mb-2">{COPY.recommendedHeadline}</h3>
-          <p className="text-slate-500 font-medium mb-6">{COPY.recommendedSubline}: {user.interests.join(', ')}</p>
+          <h3 className="text-2xl font-black tracking-tight mb-2">
+            {recommendedCollaborativeCount > 0 ? COPY.recommendedCollaborativeHeadline : COPY.recommendedHeadline}
+          </h3>
+          <p className="text-slate-500 font-medium mb-6">
+            {recommendedCollaborativeCount > 0 ? COPY.recommendedCollaborativeSubline : `${COPY.recommendedSubline}: ${user.interests.join(', ')}`}
+          </p>
           {isLoadingRecommended ? (
             <div className="flex items-center gap-3 text-slate-400 py-8">
               <i className="fas fa-spinner fa-spin text-cyan-500" aria-hidden />
@@ -394,12 +654,14 @@ const App: React.FC = () => {
                 <EventCard
                   key={event.id}
                   event={event}
-                  onClick={setSelectedEvent}
+                  onClick={onSelectEvent}
                   isSaved={user.eventsSaved.includes(event.id)}
                   onSave={handleToggleSave}
                   onEdit={setEditingEvent}
                   userLocation={user.geopreferences.lastKnownLocation}
                   userRole={user.role}
+                  canEdit={user.role === UserRole.ADMIN || (isOrganizer && event.organizerId === user?.id)}
+                  ctaText={featureFlags.ctaText}
                 />
               ))}
             </div>
@@ -418,7 +680,7 @@ const App: React.FC = () => {
         </button>
       </div>
 
-      {/* Grid */}
+      {/* Grid with pull-to-refresh */}
       <section>
         <div className="flex justify-between items-end mb-8">
           <div>
@@ -427,36 +689,42 @@ const App: React.FC = () => {
           </div>
           <button
             onClick={() => { setMapViewOpen(true); analytics.mapViewed(); }}
-            className="text-cyan-400 font-bold hover:underline text-sm uppercase tracking-widest"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center text-cyan-400 font-bold hover:underline text-sm uppercase tracking-widest"
           >
             {COPY.viewMap}
           </button>
         </div>
 
-        {filteredEvents.length > 0 ? (
-          <div id="discover-grid" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
-            {filteredEvents.map(event => (
-              <EventCard 
-                key={event.id} 
-                event={event} 
-                onClick={setSelectedEvent} 
-                isSaved={user.eventsSaved.includes(event.id)}
-                onSave={handleToggleSave}
-                onEdit={setEditingEvent}
-                userLocation={user.geopreferences.lastKnownLocation}
-                userRole={user.role}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center py-20 text-center">
-            <div className="w-20 h-20 bg-slate-900 rounded-full flex items-center justify-center mb-4 border border-slate-800">
-              <i className="fas fa-search text-slate-600 text-2xl" aria-hidden />
+        <PullToRefresh onRefresh={refreshDiscover} refreshingLabel={COPY.refreshing}>
+          {eventsLoading ? (
+            <EventGridSkeleton />
+          ) : filteredEvents.length > 0 ? (
+            <div id="discover-grid" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
+              {filteredEvents.map(event => (
+                <EventCard 
+                  key={event.id} 
+                  event={event} 
+                  onClick={onSelectEvent} 
+                  isSaved={user.eventsSaved.includes(event.id)}
+                  onSave={handleToggleSave}
+                  onEdit={setEditingEvent}
+                  userLocation={user.geopreferences.lastKnownLocation}
+                  userRole={user.role}
+                  canEdit={user.role === UserRole.ADMIN || (isOrganizer && event.organizerId === user?.id)}
+                  ctaText={featureFlags.ctaText}
+                />
+              ))}
             </div>
-            <h4 className="text-xl font-bold text-slate-300 mb-2">{COPY.noEventsTitle}</h4>
-            <p className="text-slate-500">{COPY.noEventsBody}</p>
-          </div>
-        )}
+          ) : (
+            <div className="flex flex-col items-center justify-center py-20 text-center">
+              <div className="w-20 h-20 bg-slate-900 rounded-full flex items-center justify-center mb-4 border border-slate-800">
+                <i className="fas fa-search text-slate-600 text-2xl" aria-hidden />
+              </div>
+              <h4 className="text-xl font-bold text-slate-300 mb-2">{COPY.noEventsTitle}</h4>
+              <p className="text-slate-500">{COPY.noEventsBody}</p>
+            </div>
+          )}
+        </PullToRefresh>
       </section>
     </div>
   );
@@ -489,16 +757,25 @@ const App: React.FC = () => {
                       <span className="px-3 py-1 bg-slate-800 rounded-full text-[10px] font-bold text-slate-400 uppercase">{COPY.confirmedRsvp}</span>
                     </div>
                   </div>
-                  <button onClick={() => setSelectedEvent(event)} className="w-12 h-12 rounded-full bg-slate-800 text-slate-400 flex items-center justify-center hover:bg-slate-700 hover:text-white transition-all">
+                  <button onClick={() => onSelectEvent(event)} className="w-12 h-12 rounded-full bg-slate-800 text-slate-400 flex items-center justify-center hover:bg-slate-700 hover:text-white transition-all">
                     <i className="fas fa-chevron-right"></i>
                   </button>
                 </div>
               ))
           ) : (
             <div className="py-20 text-center bg-slate-900/50 rounded-3xl border border-dashed border-slate-800">
-               <i className="fas fa-calendar-times text-4xl text-slate-700 mb-4" aria-hidden />
-               <h4 className="text-lg font-bold text-slate-400">{COPY.myCalendarEmpty}</h4>
-               <button onClick={() => setView('discover')} className="mt-4 text-cyan-500 font-bold hover:underline">{COPY.myCalendarEmptyCta}</button>
+              <i className="fas fa-calendar-times text-4xl text-slate-700 mb-4" aria-hidden />
+              <h4 className="text-lg font-bold text-slate-400 mb-2">{COPY.myCalendarEmpty}</h4>
+              <button
+                type="button"
+                onClick={() => {
+                  setView('discover');
+                  setTimeout(() => document.getElementById('discover-grid')?.scrollIntoView({ behavior: 'smooth' }), 100);
+                }}
+                className="min-h-[44px] min-w-[44px] px-6 py-3 bg-cyan-500 text-slate-900 font-black rounded-2xl hover:bg-cyan-400 transition-colors"
+              >
+                {COPY.myCalendarEmptyCta}
+              </button>
             </div>
           )}
         </div>
@@ -508,11 +785,11 @@ const App: React.FC = () => {
             <h4 className="font-black text-white mb-4">{COPY.calendarSyncHeadline}</h4>
             <p className="text-xs text-slate-400 mb-6 leading-relaxed">{COPY.calendarSyncBody}</p>
             <div className="space-y-3">
-              <button className="w-full flex items-center justify-center gap-3 bg-white text-slate-950 font-black py-3 rounded-xl hover:bg-slate-100 transition-colors">
-                <i className="fab fa-google" aria-hidden></i> SYNC GOOGLE
+              <button type="button" className="w-full flex items-center justify-center gap-3 bg-white text-slate-950 font-black py-3 rounded-xl hover:bg-slate-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400">
+                <i className="fab fa-google" aria-hidden></i> {COPY.syncGoogleShort}
               </button>
-              <button className="w-full flex items-center justify-center gap-3 bg-slate-800 text-white font-black py-3 rounded-xl hover:bg-slate-700 transition-colors">
-                <i className="fab fa-apple" aria-hidden></i> SYNC APPLE
+              <button type="button" className="w-full flex items-center justify-center gap-3 bg-slate-800 text-white font-black py-3 rounded-xl hover:bg-slate-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400">
+                <i className="fab fa-apple" aria-hidden></i> {COPY.syncAppleShort}
               </button>
             </div>
           </div>
@@ -526,15 +803,15 @@ const App: React.FC = () => {
       <header className="text-center">
         <div className="relative inline-block mb-6">
           <img src={user.avatar} alt={user.name} className="w-32 h-32 rounded-full border-4 border-cyan-500 shadow-2xl shadow-cyan-500/20" />
-          <button className="absolute bottom-0 right-0 w-10 h-10 bg-slate-800 rounded-full flex items-center justify-center border-2 border-slate-950 text-cyan-400 shadow-xl">
-            <i className="fas fa-camera"></i>
+          <button type="button" className="absolute bottom-0 right-0 min-h-[44px] min-w-[44px] w-11 h-11 bg-slate-800 rounded-full flex items-center justify-center border-2 border-slate-950 text-cyan-400 shadow-xl">
+            <i className="fas fa-camera" aria-hidden></i>
           </button>
         </div>
         <h2 className="text-4xl font-black tracking-tight">{user.name}</h2>
         <p className="text-slate-500 font-medium">{user.email}</p>
         <div className="mt-4 flex justify-center gap-2">
            <span className="px-4 py-1 bg-cyan-500/10 text-cyan-400 rounded-full text-xs font-black uppercase tracking-widest border border-cyan-500/20">
-             {user.tier} MEMBER
+             {getEffectiveTier(user)} MEMBER
            </span>
            <span className="px-4 py-1 bg-slate-800 text-slate-400 rounded-full text-xs font-black uppercase tracking-widest border border-slate-700">
              {user.neighborhood}
@@ -551,11 +828,15 @@ const App: React.FC = () => {
               <h4 className="font-bold text-white">{COPY.useLocationLabel}</h4>
               <p className="text-xs text-slate-500">{COPY.useLocationSubline}</p>
             </div>
-            <button 
+            <button
+              type="button"
               onClick={() => updateGeopreference('useCurrentLocation', !user.geopreferences.useCurrentLocation)}
-              className={`w-14 h-8 rounded-full relative transition-colors ${user.geopreferences.useCurrentLocation ? 'bg-cyan-500' : 'bg-slate-800'}`}
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center flex-shrink-0"
+              aria-label={COPY.useLocationLabel}
             >
-              <div className={`absolute top-1 w-6 h-6 rounded-full bg-white transition-all ${user.geopreferences.useCurrentLocation ? 'right-1' : 'left-1'}`}></div>
+              <div className={`w-14 h-8 rounded-full relative transition-colors ${user.geopreferences.useCurrentLocation ? 'bg-cyan-500' : 'bg-slate-800'}`}>
+                <div className={`absolute top-1 w-6 h-6 rounded-full bg-white transition-all ${user.geopreferences.useCurrentLocation ? 'right-1' : 'left-1'}`} />
+              </div>
             </button>
           </div>
 
@@ -601,18 +882,19 @@ const App: React.FC = () => {
         <div className="bg-slate-900 p-8 rounded-3xl border border-slate-800 flex flex-col md:flex-row justify-between items-center gap-6">
           <div className="text-center md:text-left">
             <h4 className="text-2xl font-black text-white mb-1">
-              {user.tier === MembershipTier.PREMIUM || user.tier === MembershipTier.PREMIUM_PLUS ? COPY.premiumTierLabel : COPY.freeTierLabel}
+              {getEffectiveTier(user) === MembershipTier.PREMIUM || getEffectiveTier(user) === MembershipTier.PREMIUM_PLUS ? COPY.premiumTierLabel : COPY.freeTierLabel}
             </h4>
             <p className="text-slate-400">
-              {user.tier === MembershipTier.PREMIUM || user.tier === MembershipTier.PREMIUM_PLUS
+              {getEffectiveTier(user) === MembershipTier.PREMIUM || getEffectiveTier(user) === MembershipTier.PREMIUM_PLUS
                 ? COPY.premiumTierSubline
                 : COPY.freeTierSubline}
             </p>
           </div>
-          {(user.tier !== MembershipTier.PREMIUM && user.tier !== MembershipTier.PREMIUM_PLUS) && (
-            <button 
+          {(getEffectiveTier(user) !== MembershipTier.PREMIUM && getEffectiveTier(user) !== MembershipTier.PREMIUM_PLUS) && (
+            <button
+              type="button"
               onClick={() => setView('premium')}
-              className="px-10 py-4 bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-black rounded-2xl shadow-xl shadow-cyan-500/20 hover:scale-105 transition-all"
+              className="min-h-[44px] min-w-[44px] px-10 py-4 bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-black rounded-2xl shadow-xl shadow-cyan-500/20 hover:scale-105 transition-all"
             >
               {COPY.upgradeCta.toUpperCase()}
             </button>
@@ -640,13 +922,13 @@ const App: React.FC = () => {
                 onClick={async () => {
                   setNotificationLoading(true);
                   setNotificationMessage(null);
-                  const { message } = await enableNotifications();
+                  const { message } = await enableNotifications(currentUser?.uid);
                   setNotificationMessage(message);
                   setNotificationPermission(typeof Notification !== 'undefined' ? Notification.permission : null);
                   setNotificationLoading(false);
                 }}
                 disabled={notificationLoading}
-                className="px-6 py-3 bg-cyan-500 text-slate-900 font-bold rounded-xl hover:bg-cyan-400 disabled:opacity-50 transition-colors"
+                className="min-h-[44px] min-w-[44px] px-6 py-3 bg-cyan-500 text-slate-900 font-bold rounded-xl hover:bg-cyan-400 disabled:opacity-50 transition-colors"
               >
                 {notificationLoading ? COPY.enablingNotifications : COPY.enableNotifications}
               </button>
@@ -658,21 +940,97 @@ const App: React.FC = () => {
       </section>
 
       <section className="space-y-4">
+        <h3 className="text-xl font-black border-b border-slate-800 pb-2">{COPY.pushPreferencesHeadline}</h3>
+        <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 space-y-6">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h4 className="font-bold text-white">{COPY.pushPreferencesRemindersLabel}</h4>
+              <p className="text-xs text-slate-500 mt-0.5">{COPY.pushPreferencesRemindersDescription}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => updateProfile({ pushPreferences: { ...user.pushPreferences, reminders: user.pushPreferences?.reminders !== false ? false : true } })}
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center flex-shrink-0"
+              aria-label={COPY.pushPreferencesRemindersLabel}
+            >
+              <div className={`w-14 h-8 rounded-full relative transition-colors ${user.pushPreferences?.reminders !== false ? 'bg-cyan-500' : 'bg-slate-800'}`}>
+                <div className={`absolute top-1 w-6 h-6 rounded-full bg-white transition-all ${user.pushPreferences?.reminders !== false ? 'right-1' : 'left-1'}`} />
+              </div>
+            </button>
+          </div>
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h4 className="font-bold text-white">{COPY.pushPreferencesFriendActivityLabel}</h4>
+              <p className="text-xs text-slate-500 mt-0.5">{COPY.pushPreferencesFriendActivityDescription}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => updateProfile({ pushPreferences: { ...user.pushPreferences, friendActivity: user.pushPreferences?.friendActivity !== false ? false : true } })}
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center flex-shrink-0"
+              aria-label={COPY.pushPreferencesFriendActivityLabel}
+            >
+              <div className={`w-14 h-8 rounded-full relative transition-colors ${user.pushPreferences?.friendActivity !== false ? 'bg-cyan-500' : 'bg-slate-800'}`}>
+                <div className={`absolute top-1 w-6 h-6 rounded-full bg-white transition-all ${user.pushPreferences?.friendActivity !== false ? 'right-1' : 'left-1'}`} />
+              </div>
+            </button>
+          </div>
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h4 className="font-bold text-white">{COPY.pushPreferencesFomoAlertsLabel}</h4>
+              <p className="text-xs text-slate-500 mt-0.5">{COPY.pushPreferencesFomoAlertsDescription}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => updateProfile({ pushPreferences: { ...user.pushPreferences, fomoAlerts: user.pushPreferences?.fomoAlerts !== false ? false : true } })}
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center flex-shrink-0"
+              aria-label={COPY.pushPreferencesFomoAlertsLabel}
+            >
+              <div className={`w-14 h-8 rounded-full relative transition-colors ${user.pushPreferences?.fomoAlerts !== false ? 'bg-cyan-500' : 'bg-slate-800'}`}>
+                <div className={`absolute top-1 w-6 h-6 rounded-full bg-white transition-all ${user.pushPreferences?.fomoAlerts !== false ? 'right-1' : 'left-1'}`} />
+              </div>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section className="space-y-4">
         <h3 className="text-xl font-black border-b border-slate-800 pb-2">{COPY.myInterestsHeadline}</h3>
         <div className="flex flex-wrap gap-2">
           {user.interests.map(interest => (
             <div key={interest} className="px-6 py-3 bg-slate-800 text-slate-300 rounded-2xl font-bold flex items-center gap-3">
               {interest}
-              <button type="button" className="text-slate-500 hover:text-red-400" aria-label="Remove"><i className="fas fa-times" aria-hidden></i></button>
+              <button type="button" className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-500 hover:text-red-400 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400" aria-label={COPY.removeInterest}><i className="fas fa-times" aria-hidden></i></button>
             </div>
           ))}
-          <button type="button" className="px-6 py-3 bg-slate-900 border border-dashed border-slate-700 text-slate-500 rounded-2xl font-bold hover:text-white hover:border-white transition-all">
+          <button type="button" className="min-h-[44px] min-w-[44px] px-6 py-3 bg-slate-900 border border-dashed border-slate-700 text-slate-500 rounded-2xl font-bold hover:text-white hover:border-white transition-all">
             + {COPY.addInterest.toUpperCase()}
           </button>
         </div>
       </section>
 
-      <button type="button" className="w-full py-4 bg-red-500/10 text-red-500 font-black rounded-2xl border border-red-500/20 hover:bg-red-500 hover:text-white transition-all">
+      <section className="space-y-4">
+        <h3 className="text-xl font-black border-b border-slate-800 pb-2">{COPY.dataAndAccount}</h3>
+        <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 space-y-4">
+          <button
+            type="button"
+            onClick={handleExportData}
+            disabled={exportLoading}
+            className="w-full min-h-[44px] py-3 rounded-xl bg-slate-800 text-slate-200 font-bold hover:bg-slate-700 disabled:opacity-50 transition-colors"
+          >
+            {exportLoading ? COPY.refreshing : COPY.downloadMyData}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowDeleteConfirm(true)}
+            disabled={deleteLoading}
+            className="w-full min-h-[44px] py-3 rounded-xl bg-red-500/10 text-red-500 font-bold border border-red-500/20 hover:bg-red-500 hover:text-white disabled:opacity-50 transition-colors"
+          >
+            {COPY.deleteMyAccount}
+          </button>
+        </div>
+      </section>
+
+      <button type="button" onClick={() => signOut()} className="w-full min-h-[44px] py-4 bg-red-500/10 text-red-500 font-black rounded-2xl border border-red-500/20 hover:bg-red-500 hover:text-white transition-all">
         {COPY.signOut.toUpperCase()}
       </button>
     </div>
@@ -684,11 +1042,15 @@ const App: React.FC = () => {
       const { url } = await createCheckoutSession(plan, currentUser?.uid);
       if (url) window.location.href = url;
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Checkout failed');
+      alert(err instanceof Error ? err.message : COPY.checkoutFailed);
     } finally {
       setCheckoutLoading(null);
     }
   };
+
+  const referralLink = user?.referralCode
+    ? `${typeof window !== 'undefined' ? window.location.origin : ''}/?ref=${user.referralCode}`
+    : '';
 
   const renderFriends = () => (
     <div className="space-y-10">
@@ -696,15 +1058,54 @@ const App: React.FC = () => {
         <h2 className="text-4xl font-black tracking-tight mb-2">{COPY.friendsHeadline}</h2>
         <p className="text-slate-500">{COPY.friendsSubline} and see who you’re connected with.</p>
       </header>
+
+      <section className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
+        <h3 className="text-xl font-black text-white mb-2">{COPY.inviteFriendsHeadline}</h3>
+        <p className="text-slate-400 text-sm mb-4">{COPY.inviteFriendsSubline}</p>
+        {referralLink ? (
+          <>
+            <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">{COPY.inviteFriendsLinkLabel}</label>
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                type="text"
+                readOnly
+                value={referralLink}
+                className="flex-1 min-w-0 bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-slate-200 text-sm font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(referralLink);
+                  analytics.referralLinkCopied();
+                  alert(COPY.linkCopied);
+                }}
+                className="min-h-[44px] min-w-[44px] px-5 py-3 bg-cyan-500 text-slate-900 font-bold rounded-xl hover:bg-cyan-400 transition-colors"
+              >
+                {COPY.inviteFriendsCopy}
+              </button>
+            </div>
+            {invitedCount > 0 && (
+              <p className="mt-4 text-slate-400 text-sm font-medium">
+                {COPY.youveInvitedCount} {invitedCount} {invitedCount === 1 ? COPY.youveInvitedOne : COPY.youveInvitedFriends}.
+              </p>
+            )}
+          </>
+        ) : (
+          <p className="text-slate-500 text-sm">{COPY.generatingLink}</p>
+        )}
+      </section>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        <FindFriends
-          currentUid={uid}
-          currentUserName={user.name}
-          searchResults={friendSearchResults}
-          onSearch={handleSearchFriends}
-          outgoingIds={outgoingRequestIds}
-          onSent={refreshFriends}
-        />
+        <div id="find-friends">
+          <FindFriends
+            currentUid={uid}
+            currentUserName={user.name}
+            searchResults={friendSearchResults}
+            onSearch={handleSearchFriends}
+            outgoingIds={outgoingRequestIds}
+            onSent={refreshFriends}
+          />
+        </div>
         <div className="space-y-6">
           <EventInvites
             currentUid={uid}
@@ -717,9 +1118,75 @@ const App: React.FC = () => {
             requests={incomingRequests}
             onRespond={refreshFriends}
           />
-          <FriendsList friends={friendsWithDetails} />
+          <FriendsList
+            friends={friendsWithDetails}
+            currentUid={uid}
+            currentUserName={user.name}
+            emptyTitle={COPY.friendsEmpty}
+            emptyBody={COPY.friendsEmptySubline}
+            emptyCtaLabel={COPY.friendsEmptyCta}
+            onEmptyCta={() => document.getElementById('find-friends')?.scrollIntoView({ behavior: 'smooth' })}
+          />
         </div>
       </div>
+    </div>
+  );
+
+  const renderMyEvents = () => (
+    <div className="space-y-10">
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-4xl font-black tracking-tight mb-2">{COPY.myEvents}</h2>
+          <p className="text-slate-500">{COPY.myEventsSubline}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setEditingEvent({ ...DEFAULT_NEW_EVENT })}
+          className="min-h-[44px] min-w-[44px] px-6 py-3 bg-cyan-500 text-slate-900 font-black rounded-2xl hover:bg-cyan-400 transition-colors"
+        >
+          {COPY.myEventsEmptyCta}
+        </button>
+      </header>
+      {myEventsLoading ? (
+        <div className="flex items-center gap-3 text-slate-400 py-12">
+          <i className="fas fa-spinner fa-spin text-cyan-500" aria-hidden />
+          <span>{COPY.refreshing}</span>
+        </div>
+      ) : myEvents.length > 0 ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
+          {myEvents.map((event) => (
+            <EventCard
+              key={event.id}
+              event={event}
+              onClick={onSelectEvent}
+              isSaved={user?.eventsSaved?.includes(event.id) ?? false}
+              onSave={handleToggleSave}
+              onEdit={setEditingEvent}
+              onDelete={async () => {
+                if (!confirm(COPY.deleteEventConfirm)) return;
+                await deleteEvent(event.id);
+                setMyEvents((prev) => prev.filter((e) => e.id !== event.id));
+              }}
+              userLocation={user?.geopreferences?.lastKnownLocation}
+              userRole={user?.role}
+              canEdit={true}
+              ctaText={featureFlags.ctaText}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="bg-slate-900/50 border border-dashed border-slate-700 rounded-3xl p-12 text-center">
+          <i className="fas fa-calendar-plus text-4xl text-slate-600 mb-4" aria-hidden />
+          <h3 className="text-xl font-bold text-slate-300 mb-2">{COPY.myEventsEmpty}</h3>
+          <button
+            type="button"
+            onClick={() => setEditingEvent({ ...DEFAULT_NEW_EVENT })}
+            className="min-h-[44px] min-w-[44px] px-6 py-3 bg-cyan-500 text-slate-900 font-black rounded-2xl hover:bg-cyan-400 transition-colors mt-4"
+          >
+            {COPY.myEventsEmptyCta}
+          </button>
+        </div>
+      )}
     </div>
   );
 
@@ -729,12 +1196,18 @@ const App: React.FC = () => {
         <h2 className="text-4xl font-black tracking-tight mb-2">{COPY.feedHeadline}</h2>
         <p className="text-slate-500">{COPY.feedSubline}</p>
       </header>
-      <FeedView
-        activities={feedActivities}
-        eventsById={Object.fromEntries(events.map((e) => [e.id, e]))}
-        onEventClick={setSelectedEvent}
-        isLoading={feedLoading}
-      />
+      <PullToRefresh onRefresh={refreshFeed} refreshingLabel={COPY.refreshing}>
+        {feedLoading ? (
+          <FeedSkeleton />
+        ) : (
+          <FeedView
+            activities={feedActivities}
+            eventsById={Object.fromEntries(events.map((e) => [e.id, e]))}
+            onEventClick={onSelectEvent}
+            onEmptyCta={() => setView('friends')}
+          />
+        )}
+      </PullToRefresh>
     </div>
   );
 
@@ -765,8 +1238,8 @@ const App: React.FC = () => {
       <div className="w-24 h-24 bg-gradient-to-br from-yellow-400 to-orange-600 rounded-3xl mx-auto flex items-center justify-center text-4xl text-white shadow-2xl shadow-orange-500/20 mb-8 animate-bounce">
         <i className="fas fa-crown"></i>
       </div>
-      <h2 className="text-6xl font-black tracking-tight mb-4">{COPY.premiumHeadline}</h2>
-      <p className="text-xl text-slate-400 mb-12 max-w-2xl mx-auto">{COPY.premiumSubline}</p>
+      <h2 className="text-6xl font-black tracking-tight mb-4">{featureFlags.premiumCopyV2 ? COPY.premiumHeadlineV2 : COPY.premiumHeadline}</h2>
+      <p className="text-xl text-slate-400 mb-12 max-w-2xl mx-auto">{featureFlags.premiumCopyV2 ? COPY.premiumSublineV2 : COPY.premiumSubline}</p>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8 text-left">
         <div className="p-8 bg-slate-900 rounded-3xl border border-slate-800 flex flex-col">
@@ -813,49 +1286,144 @@ const App: React.FC = () => {
     </div>
   );
 
-  return (
-    <Layout user={user} currentView={view} onNavigate={setView}>
+  if (authLoading || profileLoading) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center">
+        <p className="text-slate-400">{COPY.loading}</p>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return <AuthScreen />;
+  }
+
+  if (showOnboarding && user) {
+    return (
+      <OnboardingView
+        user={user}
+        updateProfile={updateProfile}
+        onComplete={(navigateTo) => {
+          if (navigateTo) setView(navigateTo);
+        }}
+      />
+    );
+  }
+
+  const currentView =
+    location.pathname === '/help'
+      ? 'help'
+      : location.pathname.startsWith('/event/')
+        ? 'discover'
+        : location.pathname.startsWith('/neighborhood/')
+          ? 'discover'
+          : view;
+  const handleNavigate = useCallback((v: string) => { setView(v); navigate('/'); }, [navigate]);
+
+  const MainView = () => (
+    <>
       {view === 'discover' && renderDiscover()}
       {view === 'feed' && renderFeed()}
       {view === 'calendar' && renderMyCalendar()}
       {view === 'friends' && renderFriends()}
-      {view === 'profile' && renderProfile()}
+      {view === 'myEvents' && isOrganizer && renderMyEvents()}
+      {view === 'reports' && user?.role === UserRole.ADMIN && (
+        <ReportsView
+          eventsById={Object.fromEntries(events.map((e) => [e.id, e]))}
+          onPromoteToOrganizer={user?.role === UserRole.ADMIN ? (userId) => updateOtherUserProfile(userId, { role: UserRole.ORGANIZER, isOrganizer: true }).then(() => alert(COPY.userPromotedToOrganizer)) : undefined}
+        />
+      )}
+      {view === 'staging' && user?.role === UserRole.ADMIN && <StagingView />}
+      {view === 'trust' && <TrustExplainer hash={location.hash} />}
+      {view === 'profile' && (profileLoading ? <ProfileSkeleton /> : user && renderProfile())}
       {view === 'premium' && renderPremium()}
       {view === 'saved' && (
         <div className="space-y-10">
-        <header>
-          <h2 className="text-4xl font-black tracking-tight mb-2">{COPY.savedHeadline}</h2>
-          <p className="text-slate-500">{COPY.savedSubline}</p>
-        </header>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
-            {events.filter(e => user.eventsSaved.includes(e.id)).map(event => (
-              <EventCard 
-                key={event.id} 
-                event={event} 
-                onClick={setSelectedEvent} 
-                isSaved={true}
-                onSave={handleToggleSave}
-                onEdit={setEditingEvent}
-                userLocation={user.geopreferences.lastKnownLocation}
-                userRole={user.role}
-              />
-            ))}
-          </div>
+          <header>
+            <h2 className="text-4xl font-black tracking-tight mb-2">{COPY.savedHeadline}</h2>
+            <p className="text-slate-500">{COPY.savedSubline}</p>
+          </header>
+          {user.eventsSaved.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
+              {events.filter(e => user.eventsSaved.includes(e.id)).map(event => (
+                <EventCard
+                  key={event.id}
+                  event={event}
+                  onClick={onSelectEvent}
+                  isSaved={true}
+                  onSave={handleToggleSave}
+                  onEdit={setEditingEvent}
+                  userLocation={user.geopreferences.lastKnownLocation}
+                  userRole={user.role}
+                  canEdit={user.role === UserRole.ADMIN || (isOrganizer && event.organizerId === user?.id)}
+                  ctaText={featureFlags.ctaText}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="bg-slate-900/50 border border-dashed border-slate-700 rounded-3xl p-12 text-center">
+              <div className="w-20 h-20 rounded-full bg-slate-800 flex items-center justify-center mx-auto mb-4 text-slate-500">
+                <i className="fas fa-bookmark text-4xl" aria-hidden />
+              </div>
+              <h3 className="text-xl font-bold text-slate-300 mb-2">{COPY.savedEmpty}</h3>
+              <p className="text-slate-500 max-w-md mx-auto mb-6">{COPY.savedEmptyBody}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setView('discover');
+                  setTimeout(() => document.getElementById('discover-grid')?.scrollIntoView({ behavior: 'smooth' }), 100);
+                }}
+                className="min-h-[44px] min-w-[44px] px-6 py-3 bg-cyan-500 text-slate-900 font-black rounded-2xl hover:bg-cyan-400 transition-colors"
+              >
+                {COPY.savedEmptyCta}
+              </button>
+            </div>
+          )}
         </div>
       )}
+    </>
+  );
 
-      {selectedEvent && (
-        <EventDetail 
-          event={selectedEvent} 
-          user={user} 
-          onClose={() => setSelectedEvent(null)}
-          onRsvp={handleRsvp}
-          isBooked={user.eventsAttended.includes(selectedEvent.id)}
-          friendAttendeeNames={eventDetailFriendNames}
-          goingWithNames={eventDetailGoingWith}
-          onInviteFriends={() => setInviteModalEvent(selectedEvent)}
-        />
-      )}
+  const handleRefresh = useCallback(async () => {
+    if (currentView === 'discover') {
+      const list = await getEvents();
+      setEvents(list);
+    } else if (currentView === 'feed' && uid) {
+      setFeedLoading(true);
+      try {
+        const list = await getFeed(uid);
+        setFeedActivities(list);
+      } finally {
+        setFeedLoading(false);
+      }
+    } else if (currentView === 'myEvents' && uid) {
+      setMyEventsLoading(true);
+      try {
+        const list = await getEventsByOrganizer(uid);
+        setMyEvents(list);
+      } finally {
+        setMyEventsLoading(false);
+      }
+    }
+  }, [currentView, uid]);
+
+  return (
+    <Layout
+      user={user!}
+      currentView={currentView}
+      onNavigate={handleNavigate}
+      onRefresh={handleRefresh}
+      onOpenImportEvents={user?.role === UserRole.ADMIN ? () => setShowImportModal(true) : undefined}
+    >
+      <Routes>
+        <Route path="/" element={<MainView />} />
+        <Route path="/neighborhood/:slug" element={<NeighborhoodView />} />
+        <Route path="/help" element={<HelpView />} />
+        <Route path="/status" element={<StatusView />} />
+        <Route path="/privacy" element={<PrivacyPolicy />} />
+        <Route path="/terms" element={<TermsOfService />} />
+        <Route path="/event/:id" element={<EventDetailView user={user} uid={uid} friendUids={friendUids} onRsvp={handleRsvp} setInviteModalEvent={setInviteModalEvent} ctaText={featureFlags.ctaText} onGetTicketsClick={(eventId) => setEventIdForFeedback(eventId)} onEventViewed={addRecentlyViewed} />} />
+      </Routes>
 
       {inviteModalEvent && (
         <InviteFriendsModal
@@ -878,6 +1446,51 @@ const App: React.FC = () => {
         />
       )}
 
+      {showImportModal && (
+        <ImportEventsModal
+          onClose={() => setShowImportModal(false)}
+          onImported={() => {}}
+        />
+      )}
+
+      {showDeleteConfirm && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="delete-account-title">
+          <div className="bg-slate-900 border border-slate-700 rounded-3xl shadow-2xl max-w-md w-full p-6">
+            <h2 id="delete-account-title" className="text-xl font-black text-white mb-2">{COPY.deleteAccountConfirmTitle}</h2>
+            <p className="text-slate-400 text-sm mb-6">{COPY.deleteAccountConfirmBody}</p>
+            <div className="flex gap-3 justify-end">
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(false)}
+                disabled={deleteLoading}
+                className="px-5 py-2.5 rounded-xl bg-slate-700 text-slate-200 font-bold hover:bg-slate-600 disabled:opacity-50"
+              >
+                {COPY.deleteAccountConfirmCancel}
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteAccount}
+                disabled={deleteLoading}
+                className="px-5 py-2.5 rounded-xl bg-red-500 text-white font-bold hover:bg-red-600 disabled:opacity-50"
+              >
+                {COPY.deleteAccountConfirmSubmit}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {eventIdForFeedback && uid && (
+        <EventFeedbackModal
+          event={events.find((e) => e.id === eventIdForFeedback) ?? null}
+          eventId={eventIdForFeedback}
+          userId={uid}
+          onClose={() => setEventIdForFeedback(null)}
+          currentInterests={user?.interests ?? []}
+          onUpdateInterests={(newInterests) => user && updateProfile({ interests: newInterests })}
+        />
+      )}
+
       {showDiscoverChat && user && (
         <Suspense fallback={<div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60"><i className="fas fa-spinner fa-spin text-4xl text-cyan-400" aria-hidden /></div>}>
           <DiscoverChat
@@ -885,7 +1498,7 @@ const App: React.FC = () => {
             user={user}
             onClose={() => setShowDiscoverChat(false)}
             onSelectEvent={(event) => {
-              setSelectedEvent(event);
+              onSelectEvent(event);
               setShowDiscoverChat(false);
             }}
             onSave={handleToggleSave}
@@ -899,7 +1512,7 @@ const App: React.FC = () => {
           <MapView
             events={filteredEvents}
             onClose={() => setMapViewOpen(false)}
-            onSelectEvent={(e) => { setSelectedEvent(e); setMapViewOpen(false); }}
+            onSelectEvent={(e) => { onSelectEvent(e); setMapViewOpen(false); }}
           />
         </Suspense>
       )}

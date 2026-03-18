@@ -18,6 +18,7 @@ import {
   type DocumentData,
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from '../lib/firebase';
+import { getUsersByIds } from '../lib/userProfile';
 import { MOCK_OTHER_USERS } from '../constants';
 import type {
   FriendRequest,
@@ -57,8 +58,8 @@ export async function searchUsers(
     const snap = await getDocs(usersRef);
     const q = searchQuery.toLowerCase();
     return snap.docs
-      .map((d) => ({ id: d.id, ...d.data() } as { id: string; name: string; email: string; username?: string; avatar?: string }))
-      .filter((u) => !friendSet.has(u.id))
+      .map((d) => ({ id: d.id, ...d.data() } as { id: string; name: string; email: string; username?: string; avatar?: string; suspended?: boolean }))
+      .filter((u) => !u.suspended && !friendSet.has(u.id))
       .filter(
         (u) =>
           u.email?.toLowerCase().includes(q) ||
@@ -96,7 +97,7 @@ export async function getFriendsWithDetails(
     for (const id of uids) {
       const snap = await getDoc(doc(db, 'users', id));
       const d = snap.data();
-      if (d) out.push({ uid: id, name: (d.name as string) ?? 'Friend', avatar: d.avatar as string | undefined });
+      if (d && !d.suspended) out.push({ uid: id, name: (d.name as string) ?? 'Friend', avatar: d.avatar as string | undefined });
     }
     return out;
   }
@@ -256,6 +257,9 @@ export async function getFeed(uid: string, maxItems: number = 50): Promise<Activ
     const snap = await getDocs(q);
     let list = snap.docs.map((d) => normalizeActivity({ id: d.id, ...d.data() }));
     list = list.sort((a, b) => b.timestamp - a.timestamp);
+    const userIds = [...new Set(list.map((a) => a.userId))];
+    const users = await getUsersByIds(userIds);
+    list = list.filter((a) => !users[a.userId]?.suspended);
     return list.slice(0, maxItems);
   }
   return mockActivities

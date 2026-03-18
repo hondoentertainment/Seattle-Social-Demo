@@ -39,7 +39,7 @@ const DiscoverChat: React.FC<DiscoverChatProps> = ({
       setReply(result.reply);
       setMatchIds(result.eventIds);
     } catch {
-      setReply("Something went wrong. Try again.");
+      setReply(COPY.findWithAiError);
       setMatchIds([]);
     } finally {
       setLoading(false);
@@ -59,10 +59,12 @@ const DiscoverChat: React.FC<DiscoverChatProps> = ({
             {COPY.findWithAiModalTitle}
           </h3>
           <button
+            type="button"
             onClick={onClose}
-            className="w-10 h-10 rounded-full bg-slate-800 text-slate-400 flex items-center justify-center hover:bg-slate-700 hover:text-white transition-colors"
+            aria-label={COPY.closeModal}
+            className="w-10 h-10 rounded-full bg-slate-800 text-slate-400 flex items-center justify-center hover:bg-slate-700 hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
           >
-            <i className="fas fa-times"></i>
+            <i className="fas fa-times" aria-hidden></i>
           </button>
         </div>
 
@@ -75,7 +77,7 @@ const DiscoverChat: React.FC<DiscoverChatProps> = ({
           {matchingEvents.length > 0 && (
             <div>
               <h4 className="text-xs font-bold text-cyan-400 uppercase tracking-widest mb-3">
-                Matching events
+                {COPY.matchingEvents}
               </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {matchingEvents.map((event) => (

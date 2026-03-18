@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Event, User, MembershipTier } from '../types';
+import type { ReportCategory } from '../types';
+import { getEffectiveTier } from '../lib/userProfile';
 import FomoIndicator from './FomoIndicator';
 import { getFomoInsight } from '../services/geminiService';
 import { getGoogleCalendarUrl, downloadIcsForEvent } from '../lib/calendar';
 import { analytics } from '../services/analytics';
+import { createReport } from '../lib/reports';
 import { COPY } from '../copy';
 
 interface EventDetailProps {
@@ -17,11 +20,29 @@ interface EventDetailProps {
   /** Names of people in the current user's group(s) for this event ("Going with") */
   goingWithNames?: string[];
   onInviteFriends?: () => void;
+  /** When 'secure_spot', show "Secure my spot" instead of "Get tickets" for the ticket CTA (feature flag). */
+  ctaText?: string;
+  /** Called when user clicks "Get tickets" (external link) for optional feedback modal. */
+  onGetTicketsClick?: (eventId: string) => void;
+  /** When true, RSVP/Save actions are disabled (offline). */
+  isOffline?: boolean;
 }
 
-const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp, isBooked, friendAttendeeNames = [], goingWithNames = [], onInviteFriends }) => {
+const REPORT_CATEGORIES: { value: ReportCategory; label: string }[] = [
+  { value: 'spam', label: COPY.reportCategorySpam },
+  { value: 'inappropriate', label: COPY.reportCategoryInappropriate },
+  { value: 'wrong_info', label: COPY.reportCategoryWrongInfo },
+  { value: 'other', label: COPY.reportCategoryOther },
+];
+
+const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp, isBooked, friendAttendeeNames = [], goingWithNames = [], onInviteFriends, ctaText, onGetTicketsClick, isOffline = false }) => {
   const [insight, setInsight] = useState<string>('');
   const [showCalendarMenu, setShowCalendarMenu] = useState(false);
+  const [showReportMenu, setShowReportMenu] = useState(false);
+  const [shareToast, setShareToast] = useState(false);
+  const [reportCategory, setReportCategory] = useState<ReportCategory>('other');
+  const [reportReason, setReportReason] = useState('');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
   const googleCalendarUrl = getGoogleCalendarUrl(event);
 
   useEffect(() => {
@@ -37,10 +58,12 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-0 md:p-10 backdrop-blur-2xl bg-black/80 animate-in fade-in duration-300">
       <div className="relative w-full max-w-5xl bg-slate-900 md:rounded-3xl shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[100vh] md:max-h-[90vh]">
         <button 
+          type="button"
           onClick={onClose}
-          className="absolute top-6 right-6 z-50 w-10 h-10 bg-black/40 hover:bg-black/60 backdrop-blur-xl rounded-full flex items-center justify-center text-white"
+          aria-label={COPY.closeModal}
+          className="absolute top-6 right-6 z-50 min-h-[44px] min-w-[44px] bg-black/40 hover:bg-black/60 backdrop-blur-xl rounded-full flex items-center justify-center text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
         >
-          <i className="fas fa-times"></i>
+          <i className="fas fa-times" aria-hidden></i>
         </button>
 
         {/* Media Side */}
@@ -78,9 +101,21 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
             <span className="px-3 py-1 bg-slate-800 text-slate-400 rounded-full text-xs font-bold uppercase tracking-widest">
               {event.neighborhood}
             </span>
+            {event.verifiedVenue && (
+              <span className="px-3 py-1 bg-emerald-500/20 text-emerald-400 rounded-full text-xs font-bold uppercase tracking-widest border border-emerald-500/30 flex items-center gap-1.5 w-fit">
+                <i className="fas fa-check-circle text-[10px]" aria-hidden />
+                {COPY.verifiedVenue}
+              </span>
+            )}
+            {event.verified && !event.verifiedVenue && (
+              <span className="px-3 py-1 bg-cyan-500/20 text-cyan-400 rounded-full text-xs font-bold uppercase tracking-widest border border-cyan-500/30 flex items-center gap-1.5 w-fit">
+                <i className="fas fa-badge-check text-[10px]" aria-hidden />
+                {COPY.seattleSocialVerified}
+              </span>
+            )}
             {event.sponsored && (
               <span className="px-3 py-1 bg-amber-500/20 text-amber-400 rounded-full text-xs font-bold uppercase tracking-widest border border-amber-500/30">
-                Sponsored
+                {COPY.sponsored}
               </span>
             )}
           </div>
@@ -172,11 +207,14 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
               href={event.ticketUrl}
               target="_blank"
               rel="noopener noreferrer"
-              onClick={() => analytics.getTicketsClick(event.id)}
-              className="flex items-center justify-center gap-2 w-full py-4 rounded-2xl font-black text-lg bg-orange-600 hover:bg-orange-500 text-white transition-all border border-orange-500/50"
+              onClick={() => {
+                analytics.getTicketsClick(event.id);
+                onGetTicketsClick?.(event.id);
+              }}
+              className="flex items-center justify-center gap-2 w-full min-h-[44px] py-4 rounded-2xl font-black text-lg bg-orange-600 hover:bg-orange-500 text-white transition-all border border-orange-500/50"
             >
               <i className="fab fa-eventbrite" aria-hidden></i>
-              {COPY.getTickets}
+              {ctaText === 'secure_spot' ? COPY.secureMySpot : COPY.getTickets}
             </a>
           )}
 
@@ -185,7 +223,7 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
               <button
                 type="button"
                 onClick={onInviteFriends}
-                className="w-full py-3 rounded-2xl border border-cyan-500/50 text-cyan-400 font-bold hover:bg-cyan-500/10 transition-colors flex items-center justify-center gap-2"
+                className="w-full min-h-[44px] py-3 rounded-2xl border border-cyan-500/50 text-cyan-400 font-bold hover:bg-cyan-500/10 transition-colors flex items-center justify-center gap-2"
               >
                 <i className="fas fa-user-plus" aria-hidden></i>
                 {COPY.inviteFriends}
@@ -193,10 +231,12 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
             )}
             <div className="flex gap-4">
             <button 
+              type="button"
               onClick={() => onRsvp(event.id)}
-              disabled={isBooked}
-              className={`flex-1 py-4 rounded-2xl font-black text-lg shadow-xl shadow-cyan-500/20 transition-all active:scale-95 ${
-                isBooked 
+              disabled={isBooked || isOffline}
+              title={isOffline ? COPY.offlineRsvpSaveDisabled : undefined}
+              className={`flex-1 min-h-[44px] py-4 rounded-2xl font-black text-lg shadow-xl shadow-cyan-500/20 transition-all active:scale-95 ${
+                isBooked || isOffline
                   ? 'bg-slate-700 text-slate-400 cursor-not-allowed' 
                   : 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white hover:scale-[1.02]'
               }`}
@@ -207,7 +247,7 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
             <div className="relative">
               <button 
                 onClick={() => setShowCalendarMenu(!showCalendarMenu)}
-                className={`w-16 h-16 rounded-2xl bg-slate-800 border border-slate-700 text-slate-300 flex items-center justify-center hover:bg-slate-700 transition-colors ${showCalendarMenu ? 'bg-slate-700 text-cyan-400' : ''}`}
+                className={`min-h-[44px] min-w-[44px] w-16 h-16 rounded-2xl bg-slate-800 border border-slate-700 text-slate-300 flex items-center justify-center hover:bg-slate-700 transition-colors ${showCalendarMenu ? 'bg-slate-700 text-cyan-400' : ''}`}
                 title="Add to Calendar"
               >
                 <i className="fas fa-calendar-plus text-xl"></i>
@@ -220,7 +260,7 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
                     target="_blank" 
                     rel="noopener noreferrer"
                     onClick={() => analytics.calendarAdd(event.id, 'google')}
-                    className="flex items-center gap-3 w-full p-4 hover:bg-slate-700 text-slate-200 text-sm font-bold transition-colors border-b border-slate-700"
+                    className="flex items-center gap-3 w-full min-h-[44px] min-w-[44px] p-4 hover:bg-slate-700 text-slate-200 text-sm font-bold transition-colors border-b border-slate-700"
                   >
                     <i className="fab fa-google text-red-400" aria-hidden></i>
                     {COPY.addToGoogle}
@@ -228,7 +268,7 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
                   <button 
                     type="button"
                     onClick={() => { analytics.calendarAdd(event.id, 'apple'); downloadIcsForEvent(event); }}
-                    className="flex items-center gap-3 w-full p-4 hover:bg-slate-700 text-slate-200 text-sm font-bold transition-colors"
+                    className="flex items-center gap-3 w-full min-h-[44px] min-w-[44px] p-4 hover:bg-slate-700 text-slate-200 text-sm font-bold transition-colors"
                   >
                     <i className="fab fa-apple text-slate-400" aria-hidden></i>
                     {COPY.addToApple}
@@ -237,13 +277,123 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
               )}
             </div>
 
-            <button className="w-16 h-16 rounded-2xl bg-slate-800 border border-slate-700 text-slate-300 flex items-center justify-center hover:bg-slate-700 transition-colors">
-              <i className="fas fa-share-alt text-xl"></i>
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowReportMenu(!showReportMenu)}
+                className="min-h-[44px] min-w-[44px] w-16 h-16 rounded-2xl bg-slate-800 border border-slate-700 text-slate-300 flex items-center justify-center hover:bg-slate-700 transition-colors"
+                title={COPY.reportEvent}
+              >
+                <i className="fas fa-flag text-xl" aria-hidden />
+              </button>
+              {showReportMenu && (
+                <div className="absolute bottom-full right-0 mb-2 w-56 bg-slate-800 border border-slate-700 rounded-2xl shadow-2xl overflow-hidden z-50">
+                  <div className="p-3 border-b border-slate-700">
+                    <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">{COPY.reportEvent}</p>
+                  </div>
+                  <div className="p-3 space-y-2">
+                    {REPORT_CATEGORIES.map(({ value, label }) => (
+                      <label key={value} className="flex items-center gap-2 cursor-pointer text-sm text-slate-200">
+                        <input
+                          type="radio"
+                          name="reportCategory"
+                          checked={reportCategory === value}
+                          onChange={() => setReportCategory(value)}
+                          className="rounded border-slate-600 bg-slate-800 text-cyan-500"
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                  <div className="p-3 border-b border-slate-700">
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Optional reason</label>
+                    <textarea
+                      value={reportReason}
+                      onChange={(e) => setReportReason(e.target.value)}
+                      placeholder="Additional details…"
+                      rows={2}
+                      className="w-full bg-slate-800 border border-slate-700 rounded-xl p-2 text-sm text-slate-200 placeholder-slate-500 focus:ring-2 focus:ring-cyan-500 outline-none resize-none"
+                    />
+                  </div>
+                  <div className="p-3 border-t border-slate-700">
+                    <button
+                      type="button"
+                      disabled={reportSubmitting}
+                      onClick={async () => {
+                        if (!user?.id) return;
+                        setReportSubmitting(true);
+                        try {
+                          await createReport({
+                            reporterUid: user.id,
+                            reporterName: user.name,
+                            category: reportCategory,
+                            reason: reportReason.trim() || undefined,
+                            eventId: event.id,
+                          });
+                          setShowReportMenu(false);
+                          setReportReason('');
+                          alert(COPY.reportSubmitted);
+                        } catch (e) {
+                          console.error(e);
+                          alert(COPY.somethingWrong);
+                        } finally {
+                          setReportSubmitting(false);
+                        }
+                      }}
+                      className="w-full min-h-[44px] min-w-[44px] py-3 rounded-xl bg-cyan-500/20 text-cyan-400 font-bold text-sm hover:bg-cyan-500/30 disabled:opacity-50"
+                    >
+                      {reportSubmitting ? '…' : COPY.reportSubmit}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={async () => {
+                  const url = `${typeof window !== 'undefined' ? window.location.origin : ''}/event/${event.id}`;
+                  const title = event.title;
+                  const text = (event.description || '').slice(0, 100);
+                  if (typeof navigator !== 'undefined' && navigator.share) {
+                    try {
+                      await navigator.share({ title, text, url });
+                    } catch (e) {
+                      if ((e as Error).name !== 'AbortError') {
+                        try {
+                          await navigator.clipboard.writeText(url);
+                          setShareToast(true);
+                          setTimeout(() => setShareToast(false), 2000);
+                        } catch (_) {
+                          // fallback not available
+                        }
+                      }
+                    }
+                  } else {
+                    try {
+                      await navigator.clipboard.writeText(url);
+                      setShareToast(true);
+                      setTimeout(() => setShareToast(false), 2000);
+                    } catch (_) {
+                      // clipboard not available
+                    }
+                  }
+                }}
+                className="min-h-[44px] min-w-[44px] w-16 h-16 rounded-2xl bg-slate-800 border border-slate-700 text-slate-300 flex items-center justify-center hover:bg-slate-700 transition-colors"
+                title={COPY.shareEvent}
+              >
+                <i className="fas fa-share-alt text-xl" aria-hidden />
+              </button>
+              {shareToast && (
+                <span className="absolute bottom-full right-0 mb-2 px-3 py-2 bg-slate-800 border border-slate-600 rounded-xl text-xs font-bold text-slate-200 whitespace-nowrap shadow-xl z-50 animate-in fade-in duration-150">
+                  {COPY.linkCopied}
+                </span>
+              )}
+            </div>
             </div>
           </div>
           
-          {user.tier === MembershipTier.FREE && (
+          {getEffectiveTier(user) === MembershipTier.FREE && (
             <p className="mt-4 text-center text-[10px] text-slate-500 font-bold uppercase tracking-widest">
               {COPY.freeEventCta}
             </p>

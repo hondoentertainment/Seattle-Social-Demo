@@ -41,7 +41,7 @@ export async function subscribe(): Promise<PushSubscription | null> {
   return sub;
 }
 
-export async function enableNotifications(): Promise<{ ok: boolean; message: string }> {
+export async function enableNotifications(uid?: string): Promise<{ ok: boolean; message: string }> {
   if (!isSupported()) {
     return { ok: false, message: 'Push notifications are not supported in this browser.' };
   }
@@ -58,7 +58,7 @@ export async function enableNotifications(): Promise<{ ok: boolean; message: str
     const res = await fetch(`${apiBase}/api/push-subscribe`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ subscription: subscription.toJSON() }),
+      body: JSON.stringify({ subscription: subscription.toJSON(), uid: uid || undefined }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));

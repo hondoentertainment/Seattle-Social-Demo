@@ -85,3 +85,9 @@ Leverages Google Gemini models to provide:
 - [x] **Push notifications**: Web Push (VAPID); Profile Notifications "Enable notifications"; api/push-subscribe to save subscription (stub for sending alerts).
 - [x] **Map view**: Interactive map of event locations (Discover “View Map” CTA).
 - [x] **Offline mode**: PWA (vite-plugin-pwa); manifest and Workbox service worker; offline caching; app installable and works offline for previously viewed content.
+
+---
+
+## 7. World-class platform roadmap
+
+For a prioritized plan to elevate the product to best-in-class (trust & safety, real FOMO, smart notifications, onboarding, SEO, growth loops, operations), see **[docs/WORLD_CLASS_ROADMAP.md](docs/WORLD_CLASS_ROADMAP.md)**.

@@ -1,38 +1,39 @@
 import React from 'react';
 import type { Activity } from '../types';
 import type { Event } from '../types';
+import { COPY } from '../copy';
 
 interface FeedViewProps {
   activities: Activity[];
   eventsById: Record<string, Event>;
   onEventClick: (event: Event) => void;
   isLoading?: boolean;
+  /** Called when user taps the empty-state CTA (e.g. navigate to friends). */
+  onEmptyCta?: () => void;
 }
 
-const FeedView: React.FC<FeedViewProps> = ({ activities, eventsById, onEventClick, isLoading }) => {
+const FeedView: React.FC<FeedViewProps> = ({ activities, eventsById, onEventClick, isLoading, onEmptyCta }) => {
   if (isLoading) {
-    return (
-      <div className="space-y-4">
-        {[1, 2, 3].map((i) => (
-          <div key={i} className="bg-slate-900 border border-slate-800 rounded-2xl p-6 animate-pulse">
-            <div className="h-4 bg-slate-800 rounded w-1/3 mb-4"></div>
-            <div className="h-20 bg-slate-800 rounded"></div>
-          </div>
-        ))}
-      </div>
-    );
+    return null; // Parent shows SkeletonFeed when loading
   }
 
   if (activities.length === 0) {
     return (
       <div className="bg-slate-900/50 border border-dashed border-slate-700 rounded-3xl p-12 text-center">
         <div className="w-20 h-20 rounded-full bg-slate-800 flex items-center justify-center mx-auto mb-4 text-slate-500">
-          <i className="fas fa-stream text-4xl"></i>
+          <i className="fas fa-stream text-4xl" aria-hidden />
         </div>
-        <h3 className="text-xl font-bold text-slate-300 mb-2">No activity yet</h3>
-        <p className="text-slate-500 max-w-md mx-auto">
-          When your friends RSVP or save events, their activity will show up here. Add friends from the Friends tab to see their activity.
-        </p>
+        <h3 className="text-xl font-bold text-slate-300 mb-2">{COPY.feedEmpty}</h3>
+        <p className="text-slate-500 max-w-md mx-auto mb-6">{COPY.feedEmptySubline}</p>
+        {onEmptyCta && (
+          <button
+            type="button"
+            onClick={onEmptyCta}
+            className="min-h-[44px] min-w-[44px] px-6 py-3 bg-cyan-500 text-slate-900 font-black rounded-2xl hover:bg-cyan-400 transition-colors"
+          >
+            {COPY.feedEmptyCta}
+          </button>
+        )}
       </div>
     );
   }

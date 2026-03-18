@@ -6,6 +6,9 @@
  */
 const Stripe = require('stripe');
 const admin = require('firebase-admin');
+const { rateLimit } = require('./lib/rateLimit');
+const { captureException } = require('./lib/sentry');
+const { logRequest, attachRequestId } = require('./lib/logger');
 
 function getRawBody(req) {
   return new Promise((resolve, reject) => {
@@ -33,18 +36,29 @@ function initFirebase() {
 }
 
 module.exports = async (req, res) => {
+  const start = Date.now();
+  attachRequestId(req);
   if (req.method !== 'POST') {
+    logRequest(req, Date.now() - start, 405, 'method not allowed');
     return res.status(405).send('Method not allowed');
+  }
+
+  const { allowed } = rateLimit(req, 'webhook', 100, 60000);
+  if (!allowed) {
+    logRequest(req, Date.now() - start, 429, 'rate limited');
+    return res.status(429).json({ error: 'Too many requests' });
   }
 
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
   if (!secret) {
     console.error('STRIPE_WEBHOOK_SECRET not set');
+    logRequest(req, Date.now() - start, 500, 'webhook not configured');
     return res.status(500).json({ error: 'Webhook not configured' });
   }
 
   const sig = req.headers['stripe-signature'];
   if (!sig) {
+    logRequest(req, Date.now() - start, 400, 'missing signature');
     return res.status(400).send('Missing stripe-signature');
   }
 
@@ -53,6 +67,7 @@ module.exports = async (req, res) => {
     rawBody = await getRawBody(req);
   } catch (e) {
     console.error('Failed to read body', e);
+    logRequest(req, Date.now() - start, 400, 'invalid body');
     return res.status(400).send('Invalid body');
   }
 
@@ -62,6 +77,7 @@ module.exports = async (req, res) => {
     event = stripe.webhooks.constructEvent(rawBody, sig, secret);
   } catch (err) {
     console.error('Webhook signature verification failed', err.message);
+    logRequest(req, Date.now() - start, 400, 'webhook signature error');
     return res.status(400).send(`Webhook Error: ${err.message}`);
   }
 
@@ -70,12 +86,14 @@ module.exports = async (req, res) => {
     const uid = session.metadata?.uid;
     if (!uid) {
       console.warn('checkout.session.completed missing metadata.uid');
+      logRequest(req, Date.now() - start, 200, 'received');
       return res.status(200).json({ received: true });
     }
 
     const db = initFirebase();
     if (!db) {
       console.error('Firebase not initialized; cannot update tier');
+      logRequest(req, Date.now() - start, 500, 'server config error');
       return res.status(500).json({ error: 'Server config error' });
     }
 
@@ -83,9 +101,12 @@ module.exports = async (req, res) => {
       await db.collection('users').doc(uid).set({ tier: 'PREMIUM' }, { merge: true });
     } catch (e) {
       console.error('Firestore update failed', e);
+      await captureException(e);
+      logRequest(req, Date.now() - start, 500, 'update user failed');
       return res.status(500).json({ error: 'Failed to update user' });
     }
   }
 
+  logRequest(req, Date.now() - start, 200, 'received');
   return res.status(200).json({ received: true });
 };
