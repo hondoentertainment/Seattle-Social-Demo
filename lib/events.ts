@@ -15,6 +15,8 @@ import {
 } from 'firebase/firestore';
 import { db } from './firebase';
 import type { Event } from '../types';
+import { getCityEvents } from './cityEvents';
+import { DEMO_UID, demo, getDemoEvents, isDemoMode, saveDemo } from './demoStore';
 
 const EVENTS_COLLECTION = 'events';
 
@@ -29,7 +31,9 @@ function eventFromDoc(id: string, data: DocumentData): Event {
     coordinates: data.coordinates ?? { lat: 0, lng: 0 },
     date: data.date ?? '',
     time: data.time ?? '',
-    price: typeof data.price === 'number' ? data.price : 0,
+    endDate: data.endDate,
+    price: typeof data.price === 'number' ? data.price : data.price === null ? null : 0,
+    source: data.source,
     category: data.category ?? '',
     fomoScore: typeof data.fomoScore === 'number' ? data.fomoScore : 0,
     imageUrl: data.imageUrl ?? '',
@@ -56,42 +60,76 @@ function filterVisible(events: Event[]): Event[] {
 }
 
 export async function getEvents(): Promise<Event[]> {
-  if (!db) return [];
+  const cityEvents = getCityEvents();
+  if (isDemoMode) return [...getDemoEvents(), ...(await cityEvents)];
   const snap = await getDocs(collection(db, EVENTS_COLLECTION));
-  return filterVisible(snap.docs.map((d) => eventFromDoc(d.id, d.data())));
-}
-
-export async function getEvent(id: string): Promise<Event | null> {
-  if (!db) return null;
-  const snap = await getDocs(collection(db, EVENTS_COLLECTION));
-  const d = snap.docs.find((doc) => doc.id === id);
-  if (!d) return null;
-  const event = eventFromDoc(d.id, d.data());
-  if (event.hidden) return null;
-  return event;
+  return [...filterVisible(snap.docs.map((d) => eventFromDoc(d.id, d.data()))), ...(await cityEvents)];
 }
 
 /** Fetch a single event by ID (e.g. for /event/:id deep link). Hidden events return null. */
 export async function getEventById(id: string): Promise<Event | null> {
-  if (!db) return null;
+  if (id.startsWith('city-')) return (await getCityEvents()).find((e) => e.id === id) ?? null;
+  if (isDemoMode) return getDemoEvents().find((e) => e.id === id) ?? null;
   const snap = await getDoc(doc(db, EVENTS_COLLECTION, id));
-  if (!snap.exists) return null;
+  if (!snap.exists()) return null;
   const event = eventFromDoc(snap.id, snap.data());
   if (event.hidden) return null;
   return event;
 }
 
-export function subscribeEvents(callback: (events: Event[]) => void): Unsubscribe {
-  if (!db) return () => {};
-  return onSnapshot(collection(db, EVENTS_COLLECTION), (snap) => {
-    const events = filterVisible(snap.docs.map((d) => eventFromDoc(d.id, d.data())));
-    callback(events);
+const demoListeners = new Set<() => void>();
+function notifyDemo(): void {
+  demoListeners.forEach((listener) => listener());
+}
+
+/**
+ * Calls back with community events, and again once the city's public events arrive.
+ * With Firebase the caller must be signed in, because the rules only let signed-in users read events.
+ */
+export function subscribeEvents(callback: (events: Event[]) => void, onError?: (error: Error) => void): Unsubscribe {
+  let own: Event[] | null = null;
+  let city: Event[] = [];
+  let active = true;
+  const emit = () => {
+    if (active && own) callback([...own, ...city]);
+  };
+  getCityEvents().then((events) => {
+    city = events;
+    emit();
   });
+  let stop: Unsubscribe;
+  if (isDemoMode) {
+    const read = () => {
+      own = getDemoEvents();
+      emit();
+    };
+    demoListeners.add(read);
+    read();
+    stop = () => demoListeners.delete(read);
+  } else {
+    stop = onSnapshot(
+      collection(db, EVENTS_COLLECTION),
+      (snap) => {
+        own = filterVisible(snap.docs.map((d) => eventFromDoc(d.id, d.data())));
+        emit();
+      },
+      (error) => {
+        own ??= [];
+        emit();
+        onError?.(error);
+      }
+    );
+  }
+  return () => {
+    active = false;
+    stop();
+  };
 }
 
 /** Fetch events where the given user is the organizer (event.organizerId === uid). */
 export async function getEventsByOrganizer(uid: string): Promise<Event[]> {
-  if (!db || !uid) return [];
+  if (isDemoMode) return uid === DEMO_UID ? [...demo.createdEvents] : [];
+  if (!uid) return [];
   const q = query(
     collection(db, EVENTS_COLLECTION),
     where('organizerId', '==', uid)
@@ -101,11 +139,24 @@ export async function getEventsByOrganizer(uid: string): Promise<Event[]> {
 }
 
 export async function createEvent(event: Omit<Event, 'id'>): Promise<string> {
+  if (isDemoMode) {
+    const id = `mine-${Date.now()}`;
+    demo.createdEvents = [...demo.createdEvents, { ...event, id }];
+    saveDemo();
+    notifyDemo();
+    return id;
+  }
   const ref = await addDoc(collection(db, EVENTS_COLLECTION), event);
   return ref.id;
 }
 
 export async function updateEvent(id: string, event: Event): Promise<void> {
+  if (isDemoMode) {
+    demo.createdEvents = demo.createdEvents.map((e) => (e.id === id ? { ...event, id } : e));
+    saveDemo();
+    notifyDemo();
+    return;
+  }
   const ref = doc(db, EVENTS_COLLECTION, id);
   const { id: _id, ...data } = event;
   await setDoc(ref, data);
@@ -118,6 +169,12 @@ export async function setEventHidden(eventId: string, hidden: boolean): Promise<
 }
 
 export async function deleteEvent(id: string): Promise<void> {
+  if (isDemoMode) {
+    demo.createdEvents = demo.createdEvents.filter((e) => e.id !== id);
+    saveDemo();
+    notifyDemo();
+    return;
+  }
   const ref = doc(db, EVENTS_COLLECTION, id);
   await deleteDoc(ref);
 }

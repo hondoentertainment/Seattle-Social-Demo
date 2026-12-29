@@ -9,24 +9,24 @@ interface FomoIndicatorProps {
 
 const FomoIndicator: React.FC<FomoIndicatorProps> = ({ score, size = 'md', showLabel = true }) => {
   const getColorClass = (s: number) => {
-    if (s >= 80) return 'text-red-500 border-red-500 bg-red-500/10';
-    if (s >= 60) return 'text-orange-500 border-orange-500 bg-orange-500/10';
-    if (s >= 30) return 'text-yellow-500 border-yellow-500 bg-yellow-500/10';
-    return 'text-blue-500 border-blue-500 bg-blue-500/10';
+    if (s >= 80) return 'text-red-300 border-red-400 bg-slate-950/80';
+    if (s >= 60) return 'text-orange-300 border-orange-400 bg-slate-950/80';
+    if (s >= 30) return 'text-yellow-300 border-yellow-400 bg-slate-950/80';
+    return 'text-blue-300 border-blue-400 bg-slate-950/80';
   };
 
   const getLabel = (s: number) => {
-    if (s >= 80) return 'EXTREME FOMO';
-    if (s >= 60) return 'HIGH DEMAND';
-    if (s >= 30) return 'TRENDING';
-    return 'GROWING INTEREST';
+    if (s >= 80) return 'VERY POPULAR';
+    if (s >= 60) return 'POPULAR';
+    if (s >= 30) return 'PICKING UP';
+    return 'JUST STARTING';
   };
 
   const getExplanation = (s: number) => {
-    if (s >= 80) return "Selling out fast! High social momentum. Don't miss out on what everyone will be talking about.";
-    if (s >= 60) return "Significant interest. Tickets are moving steadily. A safe bet for a great night.";
-    if (s >= 30) return "Gaining traction. People are bookmarking this. Catch it before it peaks.";
-    return "Just announced or niche. Be an early adopter and discover something fresh.";
+    if (s >= 80) return "Many recent RSVPs and saves compared with other events here.";
+    if (s >= 60) return "A good number of RSVPs and saves.";
+    if (s >= 30) return "Some people have saved this or said they are going.";
+    return "Few RSVPs so far. You could be the first.";
   };
 
   const sizeClasses = {

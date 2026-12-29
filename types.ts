@@ -11,7 +11,7 @@ export enum UserRole {
   ORGANIZER = 'ORGANIZER'
 }
 
-export type Neighborhood = 'Capitol Hill' | 'Ballard' | 'Fremont' | 'Queen Anne' | 'University District' | 'Belltown' | 'West Seattle';
+export type Neighborhood = 'Capitol Hill' | 'Ballard' | 'Fremont' | 'Queen Anne' | 'University District' | 'Belltown' | 'West Seattle' | 'Downtown' | 'Elsewhere in Seattle';
 
 export interface Coordinates {
   lat: number;
@@ -33,9 +33,16 @@ export interface Event {
   venue: string;
   neighborhood: Neighborhood;
   coordinates: Coordinates;
+  /** Seattle calendar day, YYYY-MM-DD. */
   date: string;
+  /** Last day, for events that run longer than one. */
+  endDate?: string;
+  /** 24-hour HH:mm, or empty when not known. */
   time: string;
-  price: number;
+  /** Dollars; 0 is free, null is not known. */
+  price: number | null;
+  /** Where the listing came from. 'sample' events are invented and labeled as such. */
+  source?: 'sample' | 'city';
   category: string;
   fomoScore: number;
   imageUrl: string;

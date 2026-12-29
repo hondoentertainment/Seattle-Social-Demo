@@ -1,6 +1,6 @@
 /**
  * Vercel cron (or manual trigger): import events from Eventbrite into eventStaging.
- * Secured by CRON_SECRET. When EVENTBRITE_TOKEN is set, calls Eventbrite API; otherwise pushes one stub event.
+ * Secured by CRON_SECRET. When EVENTBRITE_TOKEN is set, calls Eventbrite API; otherwise does nothing.
  * Writes to Firestore collection "eventStaging" only (admin approves to events from Staging UI).
  * Requires: CRON_SECRET, FIREBASE_SERVICE_ACCOUNT_KEY. Optional: EVENTBRITE_TOKEN.
  */
@@ -9,32 +9,13 @@ const { logRequest, attachRequestId } = require('../lib/logger');
 
 const EVENT_STAGING_COLLECTION = 'eventStaging';
 
-/** Stub: one sample staging event when Eventbrite is not configured. */
-function getStubEvents() {
-  return [
-    {
-      title: 'Sample Imported Event',
-      description: 'Event imported via cron/import-events. Edit and approve from Pending events.',
-      date: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
-      time: '19:00',
-      venue: 'TBD',
-      neighborhood: 'Capitol Hill',
-      category: 'Music',
-      ticketUrl: 'https://www.eventbrite.com',
-      imageUrl: '',
-      source: 'eventbrite',
-      externalId: 'stub-' + Date.now(),
-    },
-  ];
-}
-
 /**
  * If EVENTBRITE_TOKEN is set, fetch from Eventbrite API (minimal implementation).
  * Returns array of { title, description, date, time, venue, neighborhood, category, ticketUrl, imageUrl, externalId }.
  */
 async function fetchEventbriteEvents() {
   const token = process.env.EVENTBRITE_TOKEN;
-  if (!token) return getStubEvents();
+  if (!token) return [];
 
   try {
     // Eventbrite API: list events for a user/organization. Replace with your org ID.
@@ -48,7 +29,7 @@ async function fetchEventbriteEvents() {
     });
     if (!res.ok) {
       console.warn('Eventbrite API error:', res.status, await res.text());
-      return getStubEvents();
+      return [];
     }
     const data = await res.json();
     const events = data.events || [];
@@ -67,7 +48,7 @@ async function fetchEventbriteEvents() {
     }));
   } catch (err) {
     console.error('Eventbrite fetch failed:', err);
-    return getStubEvents();
+    return [];
   }
 }
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { getPersonalizedRecommendation, getFomoInsight, getRecommendedEvents } from './geminiService';
+import { findEventsByQuery, getPersonalizedRecommendation, getRecommendedEvents } from './geminiService';
 import type { Event } from '../types';
 
 const mockEvent: Event = {
@@ -10,7 +10,7 @@ const mockEvent: Event = {
   venue: 'Venue',
   neighborhood: 'Capitol Hill',
   coordinates: { lat: 47.62, lng: -122.32 },
-  date: '2025-07-01',
+  date: '2099-07-01',
   time: '20:00',
   price: 15,
   category: 'Music',
@@ -31,10 +31,9 @@ describe('geminiService', () => {
     expect(result).toContain('Seattle');
   });
 
-  it('getFomoInsight returns fallback when no API key', async () => {
-    const result = await getFomoInsight('Jazz Night', 75);
-    expect(typeof result).toBe('string');
-    expect(result.length).toBeGreaterThan(0);
+  it('findEventsByQuery matches the listings when there is no API key', async () => {
+    expect((await findEventsByQuery('jazz on capitol hill', [mockEvent])).eventIds).toEqual(['e1']);
+    expect((await findEventsByQuery('pottery', [mockEvent])).eventIds).toEqual([]);
   });
 
   it('getRecommendedEvents returns empty when no interests', async () => {
@@ -47,10 +46,9 @@ describe('geminiService', () => {
     expect(result).toEqual([]);
   });
 
-  it('getRecommendedEvents returns slice when no API key', async () => {
-    const events = [mockEvent, { ...mockEvent, id: 'e2', title: 'Comedy' }];
-    const result = await getRecommendedEvents(['music'], events, 1);
-    expect(result.length).toBe(1);
-    expect(events.map((e) => e.id)).toContain(result[0].id);
+  it('getRecommendedEvents returns only events that match an interest when there is no API key', async () => {
+    const events = [mockEvent, { ...mockEvent, id: 'e2', title: 'Comedy', category: 'Nightlife' }];
+    const result = await getRecommendedEvents(['music'], events, 5);
+    expect(result.map((e) => e.id)).toEqual(['e1']);
   });
 });

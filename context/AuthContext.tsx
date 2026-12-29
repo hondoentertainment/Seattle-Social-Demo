@@ -8,13 +8,10 @@ import {
   GoogleAuthProvider,
   signInWithPopup,
 } from 'firebase/auth';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { auth, db } from '../lib/firebase';
-import type { User as AppUser } from '../types';
-import { MembershipTier, UserRole } from '../types';
-import { NEIGHBORHOODS } from '../constants';
+import { auth } from '../lib/firebase';
+import { setSignupName } from '../lib/userProfile';
+import { DEMO_UID, isDemoMode, resetDemo } from '../lib/demoStore';
 import { getAndClearStoredRefCode, getUidByReferralCode } from '../lib/referral';
-import { analytics } from '../services/analytics';
 
 interface AuthContextValue {
   currentUser: FirebaseUser | null;
@@ -25,43 +22,21 @@ interface AuthContextValue {
   signOut: () => Promise<void>;
 }
 
+/** Stands in for a signed-in user when there is no Firebase project. */
+const DEMO_USER = { uid: DEMO_UID, email: 'demo@example.com', displayName: 'Demo visitor', photoURL: null } as FirebaseUser;
+
 const AuthContext = createContext<AuthContextValue | null>(null);
-
-const DEFAULT_GEOPREFERENCES = {
-  useCurrentLocation: false,
-  preferredNeighborhoods: ['Capitol Hill', 'Belltown'] as AppUser['geopreferences']['preferredNeighborhoods'],
-  radiusInMiles: 5,
-};
-
-function buildDefaultUserProfile(
-  uid: string,
-  email: string,
-  displayName: string | null,
-  photoURL: string | null,
-  referredBy?: string
-): Omit<AppUser, 'id'> & { id: string } {
-  return {
-    id: uid,
-    name: displayName || email.split('@')[0] || 'User',
-    email,
-    avatar: photoURL || `https://i.pravatar.cc/150?u=${uid}`,
-    tier: MembershipTier.FREE,
-    role: UserRole.USER,
-    neighborhood: (NEIGHBORHOODS.find(n => n !== 'All') as AppUser['neighborhood']) || 'Capitol Hill',
-    interests: [],
-    eventsAttended: [],
-    eventsSaved: [],
-    geopreferences: DEFAULT_GEOPREFERENCES,
-    onboardingComplete: false,
-    ...(referredBy && referredBy !== uid && { referredBy }),
-  };
-}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [currentUser, setCurrentUser] = useState<FirebaseUser | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (isDemoMode) {
+      setCurrentUser(DEMO_USER);
+      setLoading(false);
+      return;
+    }
     const unsub = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
       setLoading(false);
@@ -74,44 +49,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signUp = async (email: string, password: string, displayName?: string) => {
-    const cred = await createUserWithEmailAndPassword(auth, email, password);
-    const refCode = getAndClearStoredRefCode();
-    let referredBy: string | undefined;
-    if (refCode) {
-      const inviterUid = await getUidByReferralCode(refCode);
-      if (inviterUid && inviterUid !== cred.user.uid) referredBy = inviterUid;
-    }
-    const profile = buildDefaultUserProfile(cred.user.uid, email, displayName || null, cred.user.photoURL || null, referredBy);
-    await setDoc(doc(db, 'users', cred.user.uid), profile);
-    if (referredBy) analytics.referralSignup();
+    // useUserProfile creates the profile as soon as the account exists, so give it the name first.
+    setSignupName(displayName);
+    await createUserWithEmailAndPassword(auth, email, password);
   };
 
   const signInWithGoogle = async () => {
-    const provider = new GoogleAuthProvider();
-    const result = await signInWithPopup(auth, provider);
-    const uid = result.user.uid;
-    const ref = doc(db, 'users', uid);
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      const refCode = getAndClearStoredRefCode();
-      let referredBy: string | undefined;
-      if (refCode) {
-        const inviterUid = await getUidByReferralCode(refCode);
-        if (inviterUid && inviterUid !== uid) referredBy = inviterUid;
-      }
-      const profile = buildDefaultUserProfile(
-        uid,
-        result.user.email || '',
-        result.user.displayName || null,
-        result.user.photoURL || null,
-        referredBy
-      );
-      await setDoc(ref, profile);
-      if (referredBy) analytics.referralSignup();
-    }
+    await signInWithPopup(auth, new GoogleAuthProvider());
   };
 
   const signOut = async () => {
+    if (isDemoMode) {
+      resetDemo();
+      window.location.assign(import.meta.env.BASE_URL);
+      return;
+    }
     await firebaseSignOut(auth);
   };
 

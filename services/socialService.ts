@@ -1,6 +1,6 @@
 /**
  * Social features: friends, friend requests, activity feed, group RSVPs.
- * Uses Firestore when configured; otherwise in-memory mock for development.
+ * Uses Firestore when configured; otherwise the demo store in this browser.
  */
 import {
   collection,
@@ -10,6 +10,7 @@ import {
   setDoc,
   addDoc,
   updateDoc,
+  deleteDoc,
   query,
   where,
   orderBy,
@@ -17,10 +18,11 @@ import {
   Timestamp,
   type DocumentData,
 } from 'firebase/firestore';
-import { db, isFirebaseConfigured } from '../lib/firebase';
+import { db } from '../lib/firebase';
 import { getUsersByIds } from '../lib/userProfile';
-import { MOCK_OTHER_USERS } from '../constants';
+import { DEMO_PEOPLE, demo, isDemoMode, saveDemo } from '../lib/demoStore';
 import type {
+  User,
   FriendRequest,
   FriendRequestStatus,
   Activity,
@@ -30,18 +32,8 @@ import type {
   EventInvite,
 } from '../types';
 
-// --- In-memory stores (used when Firestore is not configured) ---
-const mockFriends: Record<string, string[]> = { u1: ['u2', 'u3'] };
-const mockFriendRequests: FriendRequest[] = [];
-const mockActivities: Activity[] = [
-  { id: 'a1', userId: 'u2', userName: 'Alice', type: 'rsvp', eventId: '1', eventTitle: 'Neon Skyline: Rooftop Electronic', eventDate: '2026-02-14', eventNeighborhood: 'Belltown', timestamp: Date.now() - 3600000 },
-  { id: 'a2', userId: 'u3', userName: 'Bob', type: 'saved', eventId: '3', eventTitle: 'Underground Indie Showcase', eventDate: '2026-02-16', eventNeighborhood: 'Capitol Hill', timestamp: Date.now() - 7200000 },
-];
-const mockEventRsvps: Record<string, { attendees: EventAttendee[]; groups: Record<string, EventGroup> }> = {};
-const mockEventInvites: EventInvite[] = [];
-
 function useFirestore(): boolean {
-  return isFirebaseConfigured() && db != null;
+  return !isDemoMode;
 }
 
 // --- Friends ---
@@ -49,7 +41,7 @@ function useFirestore(): boolean {
 export async function searchUsers(
   currentUid: string,
   searchQuery: string
-): Promise<Array<{ id: string; name: string; email: string; username?: string; avatar?: string }>> {
+): Promise<Array<Pick<User, 'id' | 'name' | 'email' | 'username' | 'avatar'>>> {
   if (!searchQuery.trim()) return [];
   const friends = await getFriends(currentUid);
   const friendSet = new Set([currentUid, ...friends]);
@@ -58,7 +50,7 @@ export async function searchUsers(
     const snap = await getDocs(usersRef);
     const q = searchQuery.toLowerCase();
     return snap.docs
-      .map((d) => ({ id: d.id, ...d.data() } as { id: string; name: string; email: string; username?: string; avatar?: string; suspended?: boolean }))
+      .map((d) => ({ id: d.id, ...d.data() } as User))
       .filter((u) => !u.suspended && !friendSet.has(u.id))
       .filter(
         (u) =>
@@ -69,7 +61,7 @@ export async function searchUsers(
       .slice(0, 20);
   }
   const q = searchQuery.toLowerCase();
-  return MOCK_OTHER_USERS.filter((u) => !friendSet.has(u.id)).filter(
+  return DEMO_PEOPLE.filter((u) => !friendSet.has(u.id)).filter(
     (u) =>
       u.email?.toLowerCase().includes(q) ||
       u.name?.toLowerCase().includes(q) ||
@@ -84,7 +76,7 @@ export async function getFriends(uid: string): Promise<string[]> {
     const data = snap.data();
     return (data?.friends as string[] | undefined) ?? [];
   }
-  return mockFriends[uid] ?? [];
+  return demo.friends[uid] ?? [];
 }
 
 /** Get friends with display names (for Friends list and "Going with"). */
@@ -102,7 +94,7 @@ export async function getFriendsWithDetails(
     return out;
   }
   return uids.map((id) => {
-    const u = MOCK_OTHER_USERS.find((o) => o.id === id);
+    const u = DEMO_PEOPLE.find((o) => o.id === id);
     return { uid: id, name: u?.name ?? 'Friend', avatar: u?.avatar };
   });
 }
@@ -112,10 +104,15 @@ export async function setFriends(uid: string, friendUids: string[]): Promise<voi
     await updateDoc(doc(db, 'users', uid), { friends: friendUids });
     return;
   }
-  mockFriends[uid] = friendUids;
+  demo.friends[uid] = friendUids;
+  saveDemo();
 }
 
 // --- Friend requests ---
+export function friendRequestId(fromUid: string, toUid: string): string {
+  return `${fromUid}_${toUid}`;
+}
+
 export async function getIncomingFriendRequests(uid: string): Promise<FriendRequest[]> {
   if (useFirestore() && db) {
     const q = query(
@@ -126,7 +123,7 @@ export async function getIncomingFriendRequests(uid: string): Promise<FriendRequ
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({ id: d.id, ...d.data() } as FriendRequest));
   }
-  return mockFriendRequests.filter((r) => r.toUid === uid && r.status === 'pending');
+  return demo.requests.filter((r) => r.toUid === uid && r.status === 'pending');
 }
 
 export async function getOutgoingFriendRequests(uid: string): Promise<FriendRequest[]> {
@@ -139,7 +136,7 @@ export async function getOutgoingFriendRequests(uid: string): Promise<FriendRequ
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({ id: d.id, ...d.data() } as FriendRequest));
   }
-  return mockFriendRequests.filter((r) => r.fromUid === uid && r.status === 'pending');
+  return demo.requests.filter((r) => r.fromUid === uid && r.status === 'pending');
 }
 
 export async function sendFriendRequest(
@@ -150,8 +147,8 @@ export async function sendFriendRequest(
 ): Promise<FriendRequest | null> {
   const friends = await getFriends(fromUid);
   if (friends.includes(toUid)) return null;
-  const existing = await getIncomingFriendRequests(toUid);
-  if (existing.some((r) => r.fromUid === fromUid)) return null;
+  const incoming = await getIncomingFriendRequests(fromUid);
+  if (incoming.some((r) => r.fromUid === toUid)) return null; // they already asked: accept theirs instead
   const outgoing = await getOutgoingFriendRequests(fromUid);
   if (outgoing.some((r) => r.toUid === toUid)) return null;
 
@@ -165,14 +162,14 @@ export async function sendFriendRequest(
   };
 
   if (useFirestore() && db) {
-    const ref = await addDoc(collection(db, 'friendRequests'), {
-      ...req,
-      createdAt: Timestamp.now().toMillis(),
-    });
-    return { id: ref.id, ...req };
+    // The security rules look this id up to confirm that both people agreed to be friends.
+    const id = friendRequestId(fromUid, toUid);
+    await setDoc(doc(db, 'friendRequests', id), { ...req, toName: toName ?? null });
+    return { id, ...req };
   }
   const id = `req_${Date.now()}_${fromUid}`;
-  mockFriendRequests.push({ id, ...req });
+  demo.requests.push({ id, ...req });
+  saveDemo();
   return { id, ...req };
 }
 
@@ -185,6 +182,10 @@ export async function respondToFriendRequest(
     const ref = doc(db, 'friendRequests', requestId);
     const snap = await getDoc(ref);
     if (!snap.exists() || snap.data()?.toUid !== toUid) return false;
+    if (status === 'declined') {
+      await deleteDoc(ref); // so they can ask again another time
+      return true;
+    }
     await updateDoc(ref, { status });
     if (status === 'accepted') {
       const data = snap.data()!;
@@ -195,13 +196,14 @@ export async function respondToFriendRequest(
     }
     return true;
   }
-  const r = mockFriendRequests.find((x) => x.id === requestId);
+  const r = demo.requests.find((x) => x.id === requestId);
   if (!r || r.toUid !== toUid) return false;
   r.status = status;
   if (status === 'accepted') {
-    mockFriends[r.fromUid] = [...(mockFriends[r.fromUid] ?? []), r.toUid];
-    mockFriends[r.toUid] = [...(mockFriends[r.toUid] ?? []), r.fromUid];
+    demo.friends[r.fromUid] = [...(demo.friends[r.fromUid] ?? []), r.toUid];
+    demo.friends[r.toUid] = [...(demo.friends[r.toUid] ?? []), r.fromUid];
   }
+  saveDemo();
   return true;
 }
 
@@ -234,7 +236,8 @@ export async function addActivity(
     });
     return;
   }
-  mockActivities.push({ id: `act_${Date.now()}`, ...activity });
+  demo.activities.push({ id: `act_${Date.now()}`, ...activity });
+  saveDemo();
 }
 
 function normalizeActivity(d: DocumentData): Activity {
@@ -262,7 +265,7 @@ export async function getFeed(uid: string, maxItems: number = 50): Promise<Activ
     list = list.filter((a) => !users[a.userId]?.suspended);
     return list.slice(0, maxItems);
   }
-  return mockActivities
+  return demo.activities
     .filter((a) => friendSet.has(a.userId))
     .sort((a, b) => b.timestamp - a.timestamp)
     .slice(0, maxItems);
@@ -284,7 +287,7 @@ export async function getEventRsvps(eventId: string): Promise<EventRsvpData> {
       groups: (data?.groups as Record<string, EventGroup>) ?? {},
     };
   }
-  return mockEventRsvps[eventId] ?? { attendees: [], groups: {} };
+  return demo.rsvps[eventId] ?? { attendees: [], groups: {} };
 }
 
 export async function addEventRsvp(
@@ -306,9 +309,23 @@ export async function addEventRsvp(
     });
     return;
   }
-  if (!mockEventRsvps[eventId]) mockEventRsvps[eventId] = { attendees: [], groups: {} };
-  if (mockEventRsvps[eventId].attendees.some((a) => a.uid === uid)) return;
-  mockEventRsvps[eventId].attendees.push(attendee);
+  if (!demo.rsvps[eventId]) demo.rsvps[eventId] = { attendees: [], groups: {} };
+  if (demo.rsvps[eventId].attendees.some((a) => a.uid === uid)) return;
+  demo.rsvps[eventId].attendees.push(attendee);
+  saveDemo();
+}
+
+export async function removeEventRsvp(eventId: string, uid: string): Promise<void> {
+  const keep = (list: EventAttendee[] = []) => list.filter((a) => a.uid !== uid);
+  if (useFirestore() && db) {
+    const ref = doc(db, 'eventRsvps', eventId);
+    const snap = await getDoc(ref);
+    if (snap.exists()) await updateDoc(ref, { attendees: keep(snap.data().attendees) });
+    return;
+  }
+  const rsvps = demo.rsvps[eventId];
+  if (rsvps) rsvps.attendees = keep(rsvps.attendees);
+  saveDemo();
 }
 
 export async function getFriendAttendeeNames(eventId: string, myFriendUids: string[]): Promise<string[]> {
@@ -341,8 +358,9 @@ export async function createEventGroup(
     await setDoc(ref, { ...data, groups });
     return groupId;
   }
-  if (!mockEventRsvps[eventId]) mockEventRsvps[eventId] = { attendees: [], groups: {} };
-  mockEventRsvps[eventId].groups[groupId] = group;
+  if (!demo.rsvps[eventId]) demo.rsvps[eventId] = { attendees: [], groups: {} };
+  demo.rsvps[eventId].groups[groupId] = group;
+  saveDemo();
   return groupId;
 }
 
@@ -361,7 +379,8 @@ export async function addGroupMembers(eventId: string, groupId: string, memberId
     await setDoc(ref, { ...data, groups: g });
     return;
   }
-  mockEventRsvps[eventId].groups[groupId] = group;
+  demo.rsvps[eventId].groups[groupId] = group;
+  saveDemo();
 }
 
 export async function getInvitesForUser(uid: string): Promise<EventInvite[]> {
@@ -381,7 +400,7 @@ export async function getInvitesForUser(uid: string): Promise<EventInvite[]> {
       } as EventInvite;
     });
   }
-  return mockEventInvites.filter((i) => i.toUid === uid && i.status === 'pending');
+  return demo.invites.filter((i) => i.toUid === uid && i.status === 'pending');
 }
 
 export async function sendEventInvite(
@@ -410,7 +429,8 @@ export async function sendEventInvite(
     return { id: ref.id, ...invite };
   }
   const id = `inv_${Date.now()}`;
-  mockEventInvites.push({ id, ...invite });
+  demo.invites.push({ id, ...invite });
+  saveDemo();
   return { id, ...invite };
 }
 
@@ -432,15 +452,15 @@ export async function respondToInvite(inviteId: string, toUid: string, accept: b
     }
     return true;
   }
-  const inv = mockEventInvites.find((i) => i.id === inviteId);
+  const inv = demo.invites.find((i) => i.id === inviteId);
   if (!inv || inv.toUid !== toUid) return false;
   inv.status = accept ? 'accepted' : 'declined';
   if (accept) {
     await addGroupMembers(inv.eventId, inv.groupId, [toUid]);
     // Mock: add to attendees if not present
-    if (!mockEventRsvps[inv.eventId]) mockEventRsvps[inv.eventId] = { attendees: [], groups: {} };
-    if (!mockEventRsvps[inv.eventId].attendees.some((a) => a.uid === toUid)) {
-      mockEventRsvps[inv.eventId].attendees.push({ uid: toUid, name: 'Friend' });
+    if (!demo.rsvps[inv.eventId]) demo.rsvps[inv.eventId] = { attendees: [], groups: {} };
+    if (!demo.rsvps[inv.eventId].attendees.some((a) => a.uid === toUid)) {
+      demo.rsvps[inv.eventId].attendees.push({ uid: toUid, name: 'Friend' });
     }
   }
   return true;
@@ -466,5 +486,5 @@ export async function getGoingWithNames(eventId: string, uid: string): Promise<s
     }
     return names;
   }
-  return Array.from(otherIds).map((id) => MOCK_OTHER_USERS.find((u) => u.id === id)?.name ?? 'Friend');
+  return Array.from(otherIds).map((id) => DEMO_PEOPLE.find((u) => u.id === id)?.name ?? 'Friend');
 }

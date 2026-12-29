@@ -1,12 +1,10 @@
 import { useEffect } from 'react';
 import type { Event } from '../types';
+import { eventUrl } from '../lib/links';
 
 const SITE_NAME = 'Seattle Social';
-/** Default OG image when event has no imageUrl (absolute URL so crawlers can fetch). */
-const DEFAULT_OG_IMAGE =
-  typeof window !== 'undefined'
-    ? `${window.location.origin}/default-og.png`
-    : '';
+const DEFAULT_TITLE = `${SITE_NAME} | Break the Freeze. Find Your People.`;
+const DEFAULT_DESCRIPTION = 'Find something to do in Seattle, see which friends are going, and keep it all in one calendar.';
 
 function setMeta(name: string, content: string, isProperty = false) {
   const attr = isProperty ? 'property' : 'name';
@@ -33,11 +31,11 @@ export function useEventMeta(event: Event | null, canonicalPath?: string): void 
 
     const description = event.description?.slice(0, 160) || `${event.title} – ${event.venue}, ${event.neighborhood}. ${SITE_NAME}.`;
     const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
-    const url = canonicalPath ? `${baseUrl}${canonicalPath}` : `${baseUrl}/event/${event.id}`;
+    const url = canonicalPath ? `${baseUrl}${import.meta.env.BASE_URL}${canonicalPath.replace(/^\//, '')}` : eventUrl(event.id);
     const rawImage = event.imageUrl || '';
     const imageUrl = rawImage
       ? (rawImage.startsWith('http') ? rawImage : `${baseUrl}${rawImage.startsWith('/') ? '' : '/'}${rawImage}`)
-      : DEFAULT_OG_IMAGE;
+      : '';
 
     setMeta('description', description);
     setMeta('og:title', title, true);
@@ -45,26 +43,21 @@ export function useEventMeta(event: Event | null, canonicalPath?: string): void 
     setMeta('og:url', url, true);
     if (imageUrl) setMeta('og:image', imageUrl, true);
     setMeta('og:type', 'website', true);
-    setMeta('twitter:card', 'summary_large_image');
+    setMeta('twitter:card', imageUrl ? 'summary_large_image' : 'summary');
     setMeta('twitter:title', title);
     setMeta('twitter:description', description);
     if (imageUrl) setMeta('twitter:image', imageUrl);
 
     return () => {
-      document.title = SITE_NAME;
-      const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
-      const defaultDesc = "The only app that turns Seattle's best events into your best nights. Curated picks, AI that gets you, and a calendar that actually fills up.";
-      const defaultTitle = `${SITE_NAME} | Break the Freeze. Find Your People.`;
-      setMeta('description', defaultDesc);
-      setMeta('og:title', defaultTitle, true);
-      setMeta('og:description', 'Curated events, AI picks that match your vibe, and a social calendar that fills up. Seattle\'s best nights—unlocked.', true);
-      setMeta('og:url', baseUrl, true);
-      setMeta('og:image', `${baseUrl}/og-image.png`, true);
-      setMeta('og:type', 'website', true);
-      setMeta('twitter:card', 'summary_large_image');
-      setMeta('twitter:title', defaultTitle);
-      setMeta('twitter:description', 'Curated events, AI that gets you, and a calendar that fills up. Your next great night is one tap away.');
-      setMeta('twitter:image', `${baseUrl}/og-image.png`);
+      document.title = DEFAULT_TITLE;
+      setMeta('description', DEFAULT_DESCRIPTION);
+      setMeta('og:title', DEFAULT_TITLE, true);
+      setMeta('og:description', DEFAULT_DESCRIPTION, true);
+      setMeta('og:url', `${window.location.origin}${import.meta.env.BASE_URL}`, true);
+      setMeta('twitter:card', 'summary');
+      setMeta('twitter:title', DEFAULT_TITLE);
+      setMeta('twitter:description', DEFAULT_DESCRIPTION);
+      document.querySelectorAll('meta[property="og:image"], meta[name="twitter:image"]').forEach((el) => el.remove());
     };
   }, [event?.id, event?.title, event?.description, event?.imageUrl, event?.venue, event?.neighborhood, canonicalPath]);
 }

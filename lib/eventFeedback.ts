@@ -5,6 +5,7 @@
  */
 import { collection, addDoc } from 'firebase/firestore';
 import { db } from './firebase';
+import { isDemoMode } from './demoStore';
 
 const EVENT_FEEDBACK_COLLECTION = 'eventFeedback';
 
@@ -16,7 +17,7 @@ export interface CreateEventFeedbackParams {
 
 /** Create event feedback. Caller must be the authenticated user (enforced by Firestore rules). */
 export async function createEventFeedback(params: CreateEventFeedbackParams): Promise<string> {
-  if (!db) throw new Error('Firestore not configured');
+  if (isDemoMode) return 'demo';
   const { userId, eventId, tags } = params;
   const ref = await addDoc(collection(db, EVENT_FEEDBACK_COLLECTION), {
     userId,

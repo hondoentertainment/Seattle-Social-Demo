@@ -1,7 +1,7 @@
 /**
  * Vercel serverless API: save push subscription for later sending (e.g. trending events, friend RSVPs).
- * POST body: { subscription: PushSubscriptionJSON, uid?: string }
- * If uid is provided, persists to Firestore at users/{uid}/pushSubscriptions/{subId} (and merge to user.pushSubscription for backward compat).
+ * POST body: { subscription: PushSubscriptionJSON }, with Authorization: Bearer <Firebase ID token>
+ * Persists to Firestore at users/{uid}/pushSubscriptions/{subId} (and merge to user.pushSubscription for backward compat).
  */
 const admin = require('firebase-admin');
 const crypto = require('crypto');
@@ -32,7 +32,7 @@ module.exports = async (req, res) => {
   attachRequestId(req);
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
   if (req.method === 'OPTIONS') {
     logRequest(req, Date.now() - start, 200, 'options');
@@ -52,15 +52,27 @@ module.exports = async (req, res) => {
   }
 
   try {
-    const { subscription, uid } = req.body || {};
+    const { subscription } = req.body || {};
     if (!subscription || !subscription.endpoint) {
       logRequest(req, Date.now() - start, 400, 'invalid subscription');
       return res.status(400).json({ error: 'Invalid subscription payload' });
     }
 
-    if (uid && process.env.FIREBASE_SERVICE_ACCOUNT_KEY) {
-      const db = initFirebase();
-      if (db) {
+    const db = initFirebase();
+    if (!db) {
+      logRequest(req, Date.now() - start, 503, 'firebase not configured');
+      return res.status(503).json({ error: 'Notifications are not set up' });
+    }
+    // The account comes from the sign-in token, so nobody can attach their device to someone else's alerts.
+    let uid;
+    try {
+      const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+      uid = (await admin.auth().verifyIdToken(token)).uid;
+    } catch {
+      logRequest(req, Date.now() - start, 401, 'unauthorized');
+      return res.status(401).json({ error: 'Sign in to turn on notifications' });
+    }
+
         const subId = subscriptionDocId(subscription);
         const userRef = db.collection('users').doc(uid);
         await userRef.set({ pushSubscription: subscription }, { merge: true });
@@ -68,8 +80,6 @@ module.exports = async (req, res) => {
           subscription,
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
-      }
-    }
 
     logRequest(req, Date.now() - start, 200, 'ok');
     return res.status(200).json({ ok: true, message: 'Subscription saved' });

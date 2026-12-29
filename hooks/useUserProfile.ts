@@ -13,6 +13,8 @@ export function useUserProfile(
   const [profile, setProfile] = useState<User | null>(null);
   const [loading, setLoading] = useState(!!uid);
 
+  const [error, setError] = useState(false);
+
   useEffect(() => {
     if (!uid) {
       setProfile(null);
@@ -20,6 +22,7 @@ export function useUserProfile(
       return;
     }
     setLoading(true);
+    setError(false);
     const refCode = getAndClearStoredRefCode();
     getOrCreateUserProfile(uid, email, displayName, photoURL, refCode ?? undefined)
       .then(async (profile) => {
@@ -31,6 +34,10 @@ export function useUserProfile(
           );
           if (code) setProfile((prev) => (prev ? { ...prev, referralCode: code } : null));
         }
+      })
+      .catch((err) => {
+        console.error('Loading the profile failed', err);
+        setError(true);
       })
       .finally(() => setLoading(false));
   }, [uid, email, displayName, photoURL]);
@@ -44,5 +51,5 @@ export function useUserProfile(
     [uid]
   );
 
-  return { profile, loading, updateProfile, setProfile };
+  return { profile, loading, error, updateProfile, setProfile };
 }

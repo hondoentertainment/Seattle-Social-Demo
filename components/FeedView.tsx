@@ -2,6 +2,7 @@ import React from 'react';
 import type { Activity } from '../types';
 import type { Event } from '../types';
 import { COPY } from '../copy';
+import { formatEventDate } from '../lib/dates';
 
 interface FeedViewProps {
   activities: Activity[];
@@ -71,7 +72,7 @@ const FeedView: React.FC<FeedViewProps> = ({ activities, eventsById, onEventClic
                     </span>
                     {(event.date || a.eventNeighborhood) && (
                       <p className="text-sm text-slate-500 mt-1">
-                        {event.date && new Date(event.date).toLocaleDateString()}
+                        {event.date && formatEventDate(event.date)}
                         {event.date && a.eventNeighborhood && ' · '}
                         {a.eventNeighborhood ?? event.neighborhood}
                       </p>
@@ -82,7 +83,7 @@ const FeedView: React.FC<FeedViewProps> = ({ activities, eventsById, onEventClic
                     <span className="font-bold text-slate-300">{a.eventTitle ?? 'Event'}</span>
                     {(a.eventDate || a.eventNeighborhood) && (
                       <p className="text-sm text-slate-500 mt-1">
-                        {a.eventDate}
+                        {a.eventDate && formatEventDate(a.eventDate)}
                         {a.eventDate && a.eventNeighborhood && ' · '}
                         {a.eventNeighborhood}
                       </p>

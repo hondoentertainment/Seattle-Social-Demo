@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
+import iconUrl from 'leaflet/dist/images/marker-icon.png';
+import iconRetinaUrl from 'leaflet/dist/images/marker-icon-2x.png';
+import shadowUrl from 'leaflet/dist/images/marker-shadow.png';
 import { Event } from '../types';
 import { COPY } from '../copy';
 import 'leaflet/dist/leaflet.css';
@@ -9,9 +12,9 @@ const MAP_STORAGE_KEY = 'seattle_social_map_view';
 
 // Fix default marker icons in react-leaflet (webpack/vite)
 const defaultIcon = L.icon({
-  iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-  iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
-  shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+  iconUrl,
+  iconRetinaUrl,
+  shadowUrl,
   iconSize: [25, 41],
   iconAnchor: [12, 41],
   popupAnchor: [1, -34],
@@ -49,9 +52,18 @@ function MapStatePersist({ center, zoom }: { center: [number, number]; zoom: num
       saveMapState([c.lat, c.lng], map.getZoom());
     };
     map.on('moveend', onMoveEnd);
-    return () => map.off('moveend', onMoveEnd);
+    return () => {
+      map.off('moveend', onMoveEnd);
+    };
   }, [map]);
   return null;
+}
+
+/** Listings are placed by neighborhood, so fan them out a little or they hide each other. */
+function spread(event: Event, i: number): [number, number] {
+  const angle = i * 2.4;
+  const radius = 0.0012 * Math.sqrt(i + 1);
+  return [event.coordinates.lat + radius * Math.sin(angle), event.coordinates.lng + radius * Math.cos(angle)];
 }
 
 interface MapViewProps {
@@ -66,7 +78,10 @@ const MapView: React.FC<MapViewProps> = ({ events, onClose, onSelectEvent }) => 
   return (
     <div className="fixed inset-0 z-[90] flex flex-col bg-slate-950">
       <div className="flex items-center justify-between p-4 bg-slate-900/95 backdrop-blur border-b border-slate-800 shrink-0">
-        <h2 className="text-xl font-black text-white">{COPY.mapTitle}</h2>
+        <div>
+          <h2 className="text-xl font-black text-white">{COPY.mapTitle}</h2>
+          <p className="text-xs text-slate-400">{COPY.mapNote}</p>
+        </div>
         <button
           onClick={onClose}
           className="w-10 h-10 rounded-full bg-slate-800 text-slate-300 flex items-center justify-center hover:bg-slate-700 hover:text-white transition-colors"
@@ -87,10 +102,10 @@ const MapView: React.FC<MapViewProps> = ({ events, onClose, onSelectEvent }) => 
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
-          {events.map((event) => (
+          {events.filter((event) => event.neighborhood !== 'Elsewhere in Seattle').map((event, i) => (
             <Marker
               key={event.id}
-              position={[event.coordinates.lat, event.coordinates.lng]}
+              position={spread(event, i)}
             >
               <Popup>
                 <div className="min-w-[200px]">

@@ -19,7 +19,7 @@ export type AnalyticsEvent =
 
 function getFirebaseAnalytics(): { logEvent: (name: string, params?: Record<string, unknown>) => void } | null {
   if (typeof window === 'undefined') return null;
-  const w = window as Window & { gtag?: (...args: unknown[]) => void; firebase?: { analytics: () => unknown } };
+  const w = window as unknown as { gtag?: (...args: unknown[]) => void };
   if (typeof w.gtag === 'function') return { logEvent: (name, params) => w.gtag!('event', name, params) };
   return null;
 }

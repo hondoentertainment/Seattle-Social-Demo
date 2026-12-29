@@ -9,6 +9,8 @@ export function getEffectiveTier(user: User): MembershipTier {
   return user.tier;
 }
 import { NEIGHBORHOODS } from '../constants';
+import { initialsAvatar } from './avatar';
+import { demo, isDemoMode, saveDemo } from './demoStore';
 import { getUidByReferralCode } from './referral';
 
 const USERS_COLLECTION = 'users';
@@ -18,6 +20,12 @@ const defaultGeopreferences: User['geopreferences'] = {
   preferredNeighborhoods: ['Capitol Hill', 'Belltown'],
   radiusInMiles: 5,
 };
+
+let signupName: string | undefined;
+/** The name typed on the sign-up form, used when the new profile is created. */
+export function setSignupName(name: string | undefined): void {
+  signupName = name;
+}
 
 function buildDefaultProfile(
   uid: string,
@@ -30,7 +38,7 @@ function buildDefaultProfile(
     id: uid,
     name: displayName || email.split('@')[0] || 'User',
     email,
-    avatar: photoURL || `https://i.pravatar.cc/150?u=${uid}`,
+    avatar: photoURL || initialsAvatar(displayName || email),
     tier: MembershipTier.FREE,
     role: UserRole.USER,
     neighborhood: (NEIGHBORHOODS.find(n => n !== 'All') as User['neighborhood']) || 'Capitol Hill',
@@ -59,6 +67,7 @@ export async function getOrCreateUserProfile(
   photoURL?: string | null,
   referredByCode?: string | null
 ): Promise<User> {
+  if (isDemoMode) return { ...demo.profile };
   const existing = await getUserProfile(uid);
   if (existing) {
     if (referredByCode?.trim() && !existing.referredBy) {
@@ -75,12 +84,17 @@ export async function getOrCreateUserProfile(
     const inviterUid = await getUidByReferralCode(referredByCode.trim());
     if (inviterUid && inviterUid !== uid) referredBy = inviterUid;
   }
-  const profile = buildDefaultProfile(uid, email, displayName ?? null, photoURL ?? null, referredBy);
+  const profile = buildDefaultProfile(uid, email, displayName || signupName || null, photoURL ?? null, referredBy);
   await setDoc(doc(db, USERS_COLLECTION, uid), profile);
   return profile;
 }
 
 export async function updateUserProfile(uid: string, updates: Partial<Omit<User, 'id'>>): Promise<void> {
+  if (isDemoMode) {
+    Object.assign(demo.profile, updates);
+    saveDemo();
+    return;
+  }
   const ref = doc(db, USERS_COLLECTION, uid);
   await setDoc(ref, updates, { merge: true });
 }

@@ -1,17 +1,18 @@
 import { GoogleGenAI } from '@google/genai';
 import type { Event } from '../types';
+import { eventsForInterests, searchEvents } from '../lib/search';
 
-const MODEL = 'gemini-1.5-flash';
+const MODEL = (import.meta.env.VITE_GEMINI_MODEL as string | undefined) || 'gemini-flash-latest';
 
 function getApiKey(): string | undefined {
   if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_GEMINI_API_KEY) {
     return import.meta.env.VITE_GEMINI_API_KEY as string;
   }
-  if (typeof process !== 'undefined' && process.env?.GEMINI_API_KEY) {
-    return process.env.GEMINI_API_KEY;
-  }
   return undefined;
 }
+
+/** True when an AI key is set. Without one, the same features use plain matching. */
+export const hasAi = () => Boolean(getApiKey());
 
 function getClient(): GoogleGenAI | null {
   const apiKey = getApiKey();
@@ -24,7 +25,7 @@ export const getPersonalizedRecommendation = async (
   neighborhood: string
 ): Promise<string> => {
   const fallback =
-    'Ready for a legendary Seattle weekend? Your next favorite memory is just around the corner.';
+    `A few things coming up in Seattle, starting with ${neighborhood} and what you like: ${interests.join(', ') || 'a bit of everything'}.`;
   const ai = getClient();
   if (!ai) return fallback;
 
@@ -40,35 +41,15 @@ export const getPersonalizedRecommendation = async (
   }
 };
 
-export const getFomoInsight = async (
-  eventTitle: string,
-  score: number
-): Promise<string> => {
-  const fallback =
-    "Tickets are flying! Don't be the one hearing about it on Monday.";
-  const ai = getClient();
-  if (!ai) return fallback;
-
-  try {
-    const response = await ai.models.generateContent({
-      model: MODEL,
-      contents: `Write one short, persuasive line (under 15 words) about why the event "${eventTitle}" is hot right now, given its popularity score ${score}/100. No quotes or preamble—output only the line.`,
-    });
-    const text = response.text?.trim();
-    return text && text.length > 0 ? text : fallback;
-  } catch {
-    return fallback;
-  }
-};
-
 export const getRecommendedEvents = async (
   interests: string[],
   events: Event[],
   limit: number = 6
 ): Promise<Event[]> => {
   if (events.length === 0 || interests.length === 0) return [];
+  const matches = eventsForInterests(interests, events).slice(0, limit);
   const ai = getClient();
-  if (!ai) return events.slice(0, limit);
+  if (!ai) return matches;
 
   const eventList = events
     .map(
@@ -103,7 +84,7 @@ Reply with ONLY a comma-separated list of event IDs, ordered by relevance to the
     }
     return ordered.slice(0, limit);
   } catch {
-    return events.slice(0, limit);
+    return matches;
   }
 };
 
@@ -116,10 +97,10 @@ export const findEventsByQuery = async (
   query: string,
   events: Event[]
 ): Promise<DiscoverQueryResult> => {
-  const fallback: DiscoverQueryResult = {
-    reply: "I couldn't find specific matches. Try describing the vibe or neighborhood you want.",
-    eventIds: [],
-  };
+  const matches = searchEvents(query, events).slice(0, 8);
+  const fallback: DiscoverQueryResult = matches.length
+    ? { reply: `Here is what matches “${query}”.`, eventIds: matches.map((e) => e.id) }
+    : { reply: 'Nothing matches that. Try a neighborhood, a day, or a kind of event.', eventIds: [] };
   if (events.length === 0) return fallback;
   const ai = getClient();
   if (!ai) return fallback;

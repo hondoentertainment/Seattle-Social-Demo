@@ -6,15 +6,24 @@ A high-end social discovery platform for Seattle events. React 19 + Vite + TypeS
 
 **Prerequisites:** Node.js 20+
 
-1. `npm install` (uses .npmrc; if you hit peer dependency errors, run npm install --legacy-peer-deps).
-2. Copy [.env.example](.env.example) to `.env` or `.env.local` and set variables (see below).
-3. `npm run dev` — app at http://localhost:5173
+```bash
+npm install
+npm run dev     # http://localhost:5173
+```
 
-**Seed events (Firestore):** With Firebase configured, run `npm run seed:events` once to populate the `events` collection.
+With no keys set, this opens the **demo**: made-up events and people marked “Sample”, plus real public events from the City of Seattle. RSVPs, saves, friends and events you create are kept in your browser only.
 
-### Finalize before first run
+### Use real accounts
 
-Copy `.env.example` to `.env` and set at least `VITE_FIREBASE_*` and `VITE_GEMINI_API_KEY`; run `npm run seed:events` once with Firebase configured to seed events.
+1. Copy `.env.example` to `.env` and set the `VITE_FIREBASE_*` values.
+2. Publish the security rules: `npx firebase deploy --only firestore:rules --project <your-project>`. **Do this whenever `firestore.rules` changes**, because hosting the site does not update them.
+3. Optional: `npm run seed:events` adds the sample events to an empty database.
+
+### Things to know
+
+- `VITE_` values are readable by anyone who opens the site. Limit the Gemini key to your domain in Google's console.
+- There is no list of every Seattle event here. Listings are the city's permits plus whatever organizers add.
+- Everything in the app is free. The Premium page lists planned perks and checkout stays closed until you set `VITE_PREMIUM_ON_SALE=true`.
 
 ## Environment variables
 
@@ -30,8 +39,10 @@ Copy `.env.example` to `.env` and set at least `VITE_FIREBASE_*` and `VITE_GEMIN
 | `STRIPE_ANNUAL_PRICE_ID` | Server | Premium annual price |
 | `STRIPE_WEBHOOK_SECRET` | Server | Stripe webhook signature verification |
 | `FIREBASE_SERVICE_ACCOUNT_KEY` | Server | JSON string for `api/stripe-webhook`, `api/referral-reward`, cron jobs, `api/export-user-data`, and `api/delete-account` (Firebase Admin auth + Firestore) |
+| `VITE_GEMINI_MODEL` | Client | Optional. Gemini model; defaults to `gemini-flash-latest` |
+| `VITE_PREMIUM_ON_SALE` | Client | Set to `true` to open checkout. Off by default because the listed perks are not built yet |
 | `CRON_SECRET` | Server | Secret for Vercel Cron; set in Vercel env. Used by `api/cron/update-fomo`, `send-reminders`, `send-friend-activity`, `api/cron/import-events` |
-| `EVENTBRITE_TOKEN` | Server | Optional. When set, `api/cron/import-events` fetches from Eventbrite API; otherwise pushes one stub event to `eventStaging`. |
+| `EVENTBRITE_TOKEN` | Server | Optional. When set, `api/cron/import-events` fetches from Eventbrite API; otherwise the import does nothing. |
 | `EVENTBRITE_ORG_ID` | Server | Optional. Eventbrite organization ID for import; default `me`. |
 | `VITE_API_URL` | Client | API base URL when frontend is on another domain (e.g. GitHub Pages) |
 | `VITE_VAPID_PUBLIC_KEY` | Client | Web Push (generate: `npx web-push generate-vapid-keys`) |
@@ -51,7 +62,7 @@ See [.env.example](.env.example) for the full list and comments.
 - Push to `main`; the [GitHub Actions workflow](.github/workflows/deploy.yml) builds and deploys.
 - **Repo → Settings → Pages → Source:** set to **GitHub Actions**.
 - Site URL: `https://<username>.github.io/<repo-name>/`
-- **Note:** No server env (Firebase, Stripe, API). Use for a static demo or point `VITE_API_URL` to a Vercel (or other) API.
+- **Note:** This is the demo described above, unless you add Firebase values to the build step. Point `VITE_API_URL` at a Vercel deployment for the server features.
 
 ### Vercel (full-stack, recommended for production)
 
@@ -60,7 +71,7 @@ See [.env.example](.env.example) for the full list and comments.
 - **Stripe webhook:** In Stripe Dashboard → Webhooks, add endpoint `https://<your-vercel-url>/api/stripe-webhook` and set `STRIPE_WEBHOOK_SECRET`. For local testing use Stripe CLI: `stripe listen --forward-to localhost:3000/api/stripe-webhook`.
 - For local API testing: `vercel dev` so `/api/*` is available.
 
-**Social sharing:** Replace the `og:image` and `twitter:image` URLs in `index.html` with your share image (e.g. `https://your-domain.com/og-image.png` or put `og-image.png` in `public/`); 1200×630 recommended.
+**Social sharing:** No share image is set. Add `og:image` and `twitter:image` tags to `index.html` once you have one (1200×630).
 
 ### Deployment checklist
 
@@ -74,16 +85,17 @@ See [.env.example](.env.example) for the full list and comments.
 
 - **Discover** – Event feed, filters, FOMO index, AI hero recommendation, “Recommended for you”, **Find with AI** chat, **map view**.
 - **Auth & data** – Firebase Auth; Firestore for events, users, saved/RSVPs, friends, feed, group invites.
-- **Premium** – Stripe Checkout (monthly/annual); webhook sets tier in Firestore; client shows Premium status.
+- **Premium** – Stripe Checkout (closed by default, see above); the webhook records membership, and the database rules stop people from changing their own.
 - **Ticketing** – `ticketUrl` on events; “Get tickets” on cards and detail.
 - **Sponsored** – Badge and pinned order.
 - **PWA** – Installable; offline caching. Run `npm run generate:pwa-icons` to create placeholder icons, or add `public/pwa-192.png` and `public/pwa-512.png` (192×192 and 512×512) for install icons.
-- **Push** – Profile → Enable notifications; `api/push-subscribe` stores subscription; optional `api/send-push` for sending.
+- **City events** – public events from the [City of Seattle's special event permits](https://data.seattle.gov/d/dm95-f8w5), loaded in the browser with no key and marked “City listing” (`lib/cityEvents.ts`). They cannot be edited in the app, and map pins show the neighborhood, not the address.
+- **Push** – Profile → Enable notifications; `api/push-subscribe` stores the signed-in person's subscription; `api/send-push` sends and needs `CRON_SECRET`.
 - **Analytics** – Events for RSVP, save, Premium conversion, AI usage, map, calendar, referral (Firebase Analytics or gtag when configured).
 - **Referral program** – Each user has a unique `referralCode` (generated on first profile load). Share your link: **https://yoursite.com?ref=USER_CODE** (replace with your app URL and the user’s code). New sign-ups with `?ref=CODE` in the URL have `referredBy` set to the inviter’s uid. Friends view includes “Invite friends” with copyable referral link and “You’ve invited N friends”. **Referral payoff:** when a referred user completes their **first RSVP**, the app calls `POST /api/referral-reward` (Bearer token of the referred user). The API grants the referrer **1 month Premium** by setting `premiumUntil` (epoch ms) on the referrer’s user doc and appending the referred user’s uid to `referredUsersRewarded` so the reward is granted only once per referred user. Premium status respects both Stripe-paid tier and `premiumUntil` (e.g. “You earned 1 month Premium for inviting a friend!”). Referrers see an in-app message when they have Premium via referral: "You earned 1 month Premium for inviting a friend!" (dismissible banner). Analytics: `referral_link_copied`, `referral_signup`.
 - **Organizer portal** – Users with `role === 'ORGANIZER'` or `isOrganizer === true` see **My events** in the sidebar. My events lists events where `event.organizerId === user.id` (Firestore query). Organizers can create events (new events get `organizerId = request.auth.uid`), and edit/delete only their own events; admins can create and edit any event. Firestore rules allow event create when `organizerId == request.auth.uid` or admin; update/delete when `resource.data.organizerId == request.auth.uid` or admin. Admins can **Promote to organizer** from the Reports view for a reported user (sets `user.role` to `ORGANIZER` and `isOrganizer` to true).
 - **Neighborhood landing pages** – Route `/neighborhood/:slug` (e.g. `/neighborhood/capitol-hill`, `/neighborhood/ballard`). Slug = neighborhood name lowercased with spaces as hyphens. Renders events for that neighborhood plus meta description; document title and og:title/description set. Discover has an “Explore neighborhoods” section and a “View all events in {name}” link when a neighborhood filter is selected.
-- **Partner event import (Eventbrite)** – `GET` or `POST` `api/cron/import-events` (auth: `CRON_SECRET` via `Authorization: Bearer` or `x-cron-secret`). If `EVENTBRITE_TOKEN` is set, fetches from Eventbrite API; otherwise pushes one stub event. Writes to Firestore collection `eventStaging` only (fields: title, description, date, time, venue, neighborhood, category, ticketUrl, imageUrl, source, externalId). Admins see **Pending events** in the sidebar; approve copies a staging doc into `events` (new id) and deletes it from `eventStaging`. Firestore: `eventStaging` readable/deletable by admin; create only via server (cron). To add a real Eventbrite key: set `EVENTBRITE_TOKEN` (private token from Eventbrite) and optionally `EVENTBRITE_ORG_ID`; see [.env.example](.env.example).
+- **Partner event import (Eventbrite)** – `GET` or `POST` `api/cron/import-events` (auth: `CRON_SECRET` via `Authorization: Bearer` or `x-cron-secret`). If `EVENTBRITE_TOKEN` is set, fetches from Eventbrite API; otherwise it does nothing. Writes to Firestore collection `eventStaging` only (fields: title, description, date, time, venue, neighborhood, category, ticketUrl, imageUrl, source, externalId). Admins see **Pending events** in the sidebar; approve copies a staging doc into `events` (new id) and deletes it from `eventStaging`. Firestore: `eventStaging` readable/deletable by admin; create only via server (cron). To add a real Eventbrite key: set `EVENTBRITE_TOKEN` (private token from Eventbrite) and optionally `EVENTBRITE_ORG_ID`; see [.env.example](.env.example).
 - **In-app help / FAQ** – Route `/help` with FAQ (e.g. “How do I RSVP?”, “How does Premium work?”, “How do I invite friends?”) and support email link. Sidebar link “Help” and footer link to **System status**.
 - **System status** – Footer and Help link “System status” to `/status`, which fetches `GET /api/health` and shows **Operational** or **Degraded** (and Firebase/Stripe connectivity). Raw health JSON: `https://<your-domain>/api/health`.
 - **Event import (admin)** – Sidebar “Import events” for admins: upload CSV (title, date, venue, neighborhood required); parse in browser and create events in Firestore via `createEvent` with progress indicator.
@@ -102,8 +114,11 @@ See [.env.example](.env.example) for the full list and comments.
 | `npm run build` | Production build |
 | `npm run preview` | Preview production build |
 | `npm run seed:events` | Seed Firestore `events` (requires Firebase env) |
-| `npm test` | Run unit tests |
-| `npm run test:e2e` | Run E2E tests (Playwright) |
+| `npm run typecheck` | TypeScript check |
+| `npm test` | Unit tests, including the server functions |
+| `npm run test:e2e` | Browser tests of the demo, desktop and phone |
+| `npm run test:rules` | Database security rules in the Firestore emulator (needs Java 21) |
+| `npm run test:accounts` | Two people sign up, become friends and RSVP, in the Firebase emulators (needs Java 21) |
 
 ## Accessibility
 

@@ -33,9 +33,9 @@ export function useWebVitals(onReport?: ReportCallback) {
     let lcpValue = 0;
     const lcpObserver = new PerformanceObserver((list) => {
       const entries = list.getEntries();
-      const last = entries[entries.length - 1];
+      const last = entries[entries.length - 1] as PerformanceEntry & { renderTime?: number; loadTime?: number; id?: string };
       if (last && 'renderTime' in last) {
-        lcpValue = (last as { renderTime: number }).renderTime || (last as { loadTime: number }).loadTime;
+        lcpValue = last.renderTime || last.loadTime || 0;
         callback({ name: 'LCP', value: lcpValue, id: last.id });
       }
     });
@@ -48,9 +48,9 @@ export function useWebVitals(onReport?: ReportCallback) {
     // CLS
     let clsValue = 0;
     const clsObserver = new PerformanceObserver((list) => {
-      for (const entry of list.getEntries()) {
-        if (!(entry as { hadRecentInput?: boolean }).hadRecentInput) {
-          clsValue += (entry as { value: number }).value;
+      for (const entry of list.getEntries() as Array<PerformanceEntry & { hadRecentInput?: boolean; value: number }>) {
+        if (!entry.hadRecentInput) {
+          clsValue += entry.value;
         }
       }
       callback({ name: 'CLS', value: clsValue });

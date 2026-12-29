@@ -50,9 +50,26 @@ describe('calendar', () => {
       expect(ics).toContain('END:VCALENDAR');
     });
 
+    it('ends a late show on the next day', () => {
+      const ics = getIcsContent({ ...mockEvent, time: '23:00' });
+      expect(ics).toContain('DTEND;TZID=America/Los_Angeles:20250616T010000');
+    });
+
+    it('makes an all-day entry when the time is not known', () => {
+      const ics = getIcsContent({ ...mockEvent, time: '' });
+      expect(ics).toContain('DTSTART;VALUE=DATE:20250615');
+      expect(ics).toContain('DTEND;VALUE=DATE:20250616');
+    });
+
+    it('holds several events and escapes commas', () => {
+      const ics = getIcsContent([mockEvent, { ...mockEvent, id: 'ev2', title: 'Food, wine' }]);
+      expect(ics.match(/BEGIN:VEVENT/g)).toHaveLength(2);
+      expect(ics).toContain('SUMMARY:Food\\, wine');
+    });
+
     it('formats start/end from date and time', () => {
       const ics = getIcsContent(mockEvent);
-      expect(ics).toMatch(/DTSTART:20250615T190000/);
+      expect(ics).toMatch(/DTSTART;TZID=America\/Los_Angeles:20250615T190000/);
     });
   });
 });

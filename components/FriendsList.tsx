@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { initialsAvatar } from '../lib/avatar';
 import { createReport } from '../lib/reports';
 import { COPY } from '../copy';
 import type { ReportCategory } from '../types';
@@ -83,7 +84,7 @@ const FriendsList: React.FC<FriendsListProps> = ({
           >
             <div className="flex items-center gap-3 min-w-0">
               <img
-                src={f.avatar ?? `https://i.pravatar.cc/100?u=${f.uid}`}
+                src={f.avatar ?? initialsAvatar(f.name)}
                 alt={f.name}
                 className="w-10 h-10 rounded-full border-2 border-slate-600 flex-shrink-0"
               />

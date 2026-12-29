@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
+import { isDemoMode } from '../lib/demoStore';
 
 interface HealthResponse {
   ok?: boolean;
@@ -8,6 +9,18 @@ interface HealthResponse {
 }
 
 export default function StatusView() {
+  if (isDemoMode) {
+    return (
+      <div className="max-w-xl mx-auto py-12 space-y-4">
+        <h1 className="text-3xl font-black tracking-tight">System status</h1>
+        <p className="text-slate-300">This is the demo. It runs entirely in your browser, with no accounts, database or payments behind it.</p>
+      </div>
+    );
+  }
+  return <LiveStatus />;
+}
+
+function LiveStatus() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [loading, setLoading] = useState(true);
 

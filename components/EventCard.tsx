@@ -2,6 +2,11 @@
 import React, { useState } from 'react';
 import { Event, Coordinates, UserRole } from '../types';
 import FomoIndicator from './FomoIndicator';
+import EventImage from './EventImage';
+import { formatEventDate, formatEventTime } from '../lib/dates';
+import { formatPrice } from '../lib/price';
+import { eventUrl } from '../lib/links';
+import { initialsAvatar } from '../lib/avatar';
 import { analytics } from '../services/analytics';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { COPY } from '../copy';
@@ -44,7 +49,7 @@ const EventCard: React.FC<EventCardProps> = ({ event, onClick, isSaved, onSave, 
 
   const handleShare = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const canonicalUrl = `${typeof window !== 'undefined' ? window.location.origin : ''}/event/${event.id}`;
+    const canonicalUrl = eventUrl(event.id);
     const shareData = {
       title: event.title,
       text: `Check out ${event.title} in ${event.neighborhood} on Seattle Social!`,
@@ -71,6 +76,7 @@ const EventCard: React.FC<EventCardProps> = ({ event, onClick, isSaved, onSave, 
 
   return (
     <div 
+      data-testid="event-card"
       className="group relative bg-slate-800 rounded-3xl shadow-xl border border-slate-700 transition-all duration-300 hover:scale-[1.01] hover:shadow-cyan-500/10 cursor-pointer h-fit"
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
@@ -88,16 +94,19 @@ const EventCard: React.FC<EventCardProps> = ({ event, onClick, isSaved, onSave, 
             className="w-full h-full object-cover transition-opacity duration-500"
           />
         ) : (
-          <img 
-            src={event.imageUrl} 
-            alt={event.title} 
-            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-          />
+          <EventImage event={event} className="transition-transform duration-500 group-hover:scale-110" />
         )}
         
         {/* Overlays */}
         <div className="absolute top-4 left-4 z-20 flex flex-wrap gap-2">
-          <FomoIndicator score={event.fomoScore} size="sm" showLabel={false} />
+          {event.source === 'city' ? (
+            <span className="px-2 py-1 bg-emerald-400 text-slate-950 text-[10px] font-black uppercase tracking-wider rounded-lg">City listing</span>
+          ) : (
+            <FomoIndicator score={event.fomoScore} size="sm" showLabel={false} />
+          )}
+          {event.source === 'sample' && (
+            <span className="px-2 py-1 bg-amber-300 text-slate-950 text-[10px] font-black uppercase tracking-wider rounded-lg">Sample</span>
+          )}
           {event.verifiedVenue && (
             <span className="px-2 py-1 bg-emerald-500/90 text-slate-900 text-[10px] font-black uppercase tracking-wider rounded-lg flex items-center gap-1">
               <i className="fas fa-check-circle text-[10px]" aria-hidden />
@@ -106,7 +115,7 @@ const EventCard: React.FC<EventCardProps> = ({ event, onClick, isSaved, onSave, 
           )}
           {event.verified && !event.verifiedVenue && (
             <span className="px-2 py-1 bg-cyan-500/90 text-slate-900 text-[10px] font-black uppercase tracking-wider rounded-lg flex items-center gap-1">
-              <i className="fas fa-badge-check text-[10px]" aria-hidden />
+              <i className="fas fa-circle-check text-[10px]" aria-hidden />
               {COPY.seattleSocialVerified}
             </span>
           )}
@@ -161,11 +170,11 @@ const EventCard: React.FC<EventCardProps> = ({ event, onClick, isSaved, onSave, 
           </button>
         </div>
 
-        {userLocation && (
+        {userLocation && event.neighborhood !== 'Elsewhere in Seattle' && (
           <div className="absolute top-16 left-4 z-20">
             <span className="px-2 py-1 bg-black/50 backdrop-blur-md border border-white/10 rounded-lg text-[10px] font-black text-white flex items-center gap-1">
               <i className="fas fa-location-arrow text-cyan-400"></i>
-              {calculateDistance(userLocation, event.coordinates)} MI AWAY
+              ABOUT {calculateDistance(userLocation, event.coordinates)} MI AWAY
             </span>
           </div>
         )}
@@ -178,12 +187,12 @@ const EventCard: React.FC<EventCardProps> = ({ event, onClick, isSaved, onSave, 
                 className="w-7 h-7 rounded-full border-2 border-slate-800 bg-slate-600 flex items-center justify-center text-[10px] font-bold overflow-hidden"
                 title={`${name} is going`}
               >
-                <img src={`https://i.pravatar.cc/100?u=${name}`} alt={name} />
+                <img src={initialsAvatar(name)} alt={name} />
               </div>
             ))}
             {event.friendAttendees.length > 0 && (
-              <span className="ml-2 text-xs text-slate-300 font-medium self-center">
-                {event.friendAttendees.length} {COPY.friendsGoing}
+              <span className="!ml-2 text-xs text-slate-300 font-medium self-center">
+                {event.friendAttendees.length} {event.friendAttendees.length === 1 ? 'friend' : 'friends'} going
               </span>
             )}
           </div>
@@ -196,7 +205,11 @@ const EventCard: React.FC<EventCardProps> = ({ event, onClick, isSaved, onSave, 
           <span className="text-cyan-400 text-xs font-bold tracking-widest uppercase">{event.category}</span>
           <span className="text-slate-400 text-xs">{event.neighborhood}</span>
         </div>
-        <h3 className="text-xl font-bold mb-1 leading-tight group-hover:text-cyan-400 transition-colors">{event.title}</h3>
+        <h3 className="text-xl font-bold mb-1 leading-tight group-hover:text-cyan-400 transition-colors">
+          <button type="button" className="text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded" onClick={(e) => { e.stopPropagation(); onClick(event); }}>
+            {event.title}
+          </button>
+        </h3>
         
         <div className="mb-4">
           <p className={`text-slate-400 text-sm leading-relaxed transition-all duration-300 ${isExpanded ? '' : 'line-clamp-2'}`}>
@@ -217,11 +230,11 @@ const EventCard: React.FC<EventCardProps> = ({ event, onClick, isSaved, onSave, 
         <div className="flex items-center justify-between pt-4 border-t border-slate-700 mt-auto gap-2">
           <div className="flex flex-col">
             <span className="text-xs text-slate-500 uppercase font-bold tracking-tighter">{COPY.dateLabel}</span>
-            <span className="text-sm text-slate-200">{new Date(event.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} @ {event.time}</span>
+            <span className="text-sm text-slate-200">{formatEventDate(event.date)}{event.time && ` · ${formatEventTime(event.time)}`}</span>
           </div>
           <div className="flex flex-col items-end">
             <span className="text-xs text-slate-500 uppercase font-bold tracking-tighter">{COPY.ticketsLabel}</span>
-            <span className="text-sm font-bold text-slate-100">{event.price === 0 ? COPY.freeLabel : `$${event.price}`}</span>
+            <span className="text-sm font-bold text-slate-100">{formatPrice(event.price)}</span>
           </div>
           {event.ticketUrl && (
             <a

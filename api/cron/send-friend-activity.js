@@ -1,7 +1,7 @@
 /**
  * Cron: send "Your friend [Name] RSVP'd to [Event title]" to each friend of the RSVPing user.
  * GET with Authorization: Bearer <CRON_SECRET> or ?secret=<CRON_SECRET>
- * Schedule: every 15 min (e.g. */15 * * * *).
+ * Schedule: every 15 minutes, set in vercel.json.
  */
 const admin = require('firebase-admin');
 const { initFirebase, requireCronSecret, getPushSubscriptionsForUser } = require('./lib');

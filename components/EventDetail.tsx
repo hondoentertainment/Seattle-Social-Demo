@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Event, User, MembershipTier } from '../types';
+import { Event, User } from '../types';
 import type { ReportCategory } from '../types';
-import { getEffectiveTier } from '../lib/userProfile';
 import FomoIndicator from './FomoIndicator';
-import { getFomoInsight } from '../services/geminiService';
+import EventImage from './EventImage';
+import { formatEventDate, formatEventTime } from '../lib/dates';
+import { formatPrice } from '../lib/price';
+import { eventUrl } from '../lib/links';
+import { CITY_DATASET_PAGE } from '../lib/cityEvents';
 import { getGoogleCalendarUrl, downloadIcsForEvent } from '../lib/calendar';
 import { analytics } from '../services/analytics';
 import { createReport } from '../lib/reports';
@@ -15,6 +18,8 @@ interface EventDetailProps {
   onClose: () => void;
   onRsvp: (eventId: string) => void;
   isBooked: boolean;
+  /** RSVPs from everyone except the current user. */
+  othersGoing: number;
   /** Names of friends attending (for "X friends attending") */
   friendAttendeeNames?: string[];
   /** Names of people in the current user's group(s) for this event ("Going with") */
@@ -35,18 +40,17 @@ const REPORT_CATEGORIES: { value: ReportCategory; label: string }[] = [
   { value: 'other', label: COPY.reportCategoryOther },
 ];
 
-const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp, isBooked, friendAttendeeNames = [], goingWithNames = [], onInviteFriends, ctaText, onGetTicketsClick, isOffline = false }) => {
-  const [insight, setInsight] = useState<string>('');
+const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp, isBooked, othersGoing, friendAttendeeNames = [], goingWithNames = [], onInviteFriends, ctaText, onGetTicketsClick, isOffline = false }) => {
   const [showCalendarMenu, setShowCalendarMenu] = useState(false);
   const [showReportMenu, setShowReportMenu] = useState(false);
   const [shareToast, setShareToast] = useState(false);
   const [reportCategory, setReportCategory] = useState<ReportCategory>('other');
   const [reportReason, setReportReason] = useState('');
   const [reportSubmitting, setReportSubmitting] = useState(false);
+  const attendees = othersGoing + (isBooked ? 1 : 0);
   const googleCalendarUrl = getGoogleCalendarUrl(event);
 
   useEffect(() => {
-    getFomoInsight(event.title, event.fomoScore).then(setInsight);
     // Lock scroll
     document.body.style.overflow = 'hidden';
     return () => {
@@ -78,17 +82,12 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
               className="w-full h-full object-cover"
             />
           ) : (
-            <img src={event.imageUrl} alt={event.title} className="w-full h-full object-cover" />
+            <EventImage event={event} className="min-h-[12rem]" />
           )}
           <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-transparent to-transparent"></div>
           
           <div className="absolute bottom-8 left-8 right-8">
-             <FomoIndicator score={event.fomoScore} size="lg" />
-             {insight && (
-               <div className="mt-4 p-4 bg-white/10 backdrop-blur-md rounded-2xl border border-white/10">
-                 <p className="text-white text-sm italic font-medium">“{insight}”</p>
-               </div>
-             )}
+             {event.source !== 'city' && <FomoIndicator score={event.fomoScore} size="lg" />}
           </div>
         </div>
 
@@ -109,9 +108,12 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
             )}
             {event.verified && !event.verifiedVenue && (
               <span className="px-3 py-1 bg-cyan-500/20 text-cyan-400 rounded-full text-xs font-bold uppercase tracking-widest border border-cyan-500/30 flex items-center gap-1.5 w-fit">
-                <i className="fas fa-badge-check text-[10px]" aria-hidden />
+                <i className="fas fa-circle-check text-[10px]" aria-hidden />
                 {COPY.seattleSocialVerified}
               </span>
+            )}
+            {event.source === 'sample' && (
+              <span className="px-3 py-1 bg-amber-300 text-slate-950 rounded-full text-xs font-bold uppercase tracking-widest">Sample</span>
             )}
             {event.sponsored && (
               <span className="px-3 py-1 bg-amber-500/20 text-amber-400 rounded-full text-xs font-bold uppercase tracking-widest border border-amber-500/30">
@@ -124,39 +126,39 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
           
           <div className="grid grid-cols-2 gap-6 mb-8">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center text-cyan-500">
+              <div className="w-10 h-10 shrink-0 rounded-xl bg-slate-800 flex items-center justify-center text-cyan-500">
                 <i className="fas fa-calendar"></i>
               </div>
               <div>
                 <p className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Date</p>
-                <p className="text-sm font-bold text-slate-100">{new Date(event.date).toLocaleDateString()}</p>
+                <p className="text-sm font-bold text-slate-100">{formatEventDate(event.date)}{event.endDate && ` to ${formatEventDate(event.endDate)}`}</p>
               </div>
             </div>
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center text-cyan-500">
+              <div className="w-10 h-10 shrink-0 rounded-xl bg-slate-800 flex items-center justify-center text-cyan-500">
                 <i className="fas fa-clock"></i>
               </div>
               <div>
                 <p className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Time</p>
-                <p className="text-sm font-bold text-slate-100">{event.time}</p>
+                <p className="text-sm font-bold text-slate-100">{formatEventTime(event.time)}</p>
               </div>
             </div>
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center text-cyan-500">
+              <div className="w-10 h-10 shrink-0 rounded-xl bg-slate-800 flex items-center justify-center text-cyan-500">
                 <i className="fas fa-map-marker-alt"></i>
               </div>
-              <div className="flex-1">
+              <div className="flex-1 min-w-0">
                 <p className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Venue</p>
-                <p className="text-sm font-bold text-slate-100 truncate">{event.venue}</p>
+                <p className="text-sm font-bold text-slate-100 break-words">{event.venue}</p>
               </div>
             </div>
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center text-cyan-500">
+              <div className="w-10 h-10 shrink-0 rounded-xl bg-slate-800 flex items-center justify-center text-cyan-500">
                 <i className="fas fa-ticket-alt"></i>
               </div>
               <div>
                 <p className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Price</p>
-                <p className="text-sm font-bold text-slate-100">{event.price === 0 ? 'Free' : `$${event.price}`}</p>
+                <p className="text-sm font-bold text-slate-100">{formatPrice(event.price)}</p>
               </div>
             </div>
           </div>
@@ -168,27 +170,17 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
                 {COPY.aboutEvent}
               </h4>
               <p className="text-slate-400 leading-relaxed text-sm">
-                {event.description} {COPY.aboutEventBody}
+                {event.description}
               </p>
             </div>
 
             <div className="p-5 bg-slate-800/50 rounded-2xl border border-slate-700">
               <h4 className="text-slate-100 text-sm font-bold mb-3">{COPY.whosGoing}</h4>
-              <div className="flex items-center gap-2">
-                <div className="flex -space-x-2">
-                  {[...Array(5)].map((_, i) => (
-                    <img 
-                      key={i} 
-                      src={`https://i.pravatar.cc/100?u=user${i + 50}`} 
-                      className="w-8 h-8 rounded-full border-2 border-slate-900 shadow-md"
-                      alt="Avatar"
-                    />
-                  ))}
-                </div>
-                <span className="text-xs text-slate-400 font-medium ml-2">
-                  +{event.attendees} more Seattleites
-                </span>
-              </div>
+              <p className="text-sm text-slate-300">
+                {event.source === 'city'
+                  ? 'RSVPs here only tell your friends. They do not reserve a place with the organizer.'
+                  : attendees === 0 ? 'No RSVPs yet. Be the first.' : `${attendees} ${attendees === 1 ? 'person is' : 'people are'} going`}
+              </p>
               {friendAttendeeNames.length > 0 && (
                 <p className="mt-3 text-xs text-cyan-400 font-bold">
                   {friendAttendeeNames.length} {friendAttendeeNames.length === 1 ? COPY.friendsAttending : COPY.friendsAttendingPlural}: {friendAttendeeNames.join(', ')}
@@ -201,6 +193,12 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
               )}
             </div>
           </div>
+
+          {event.source === 'city' && (
+            <a href={CITY_DATASET_PAGE} target="_blank" rel="noopener noreferrer" className="mt-6 inline-flex min-h-[44px] items-center text-sm font-bold text-cyan-400 hover:underline">
+              See the city’s permit list
+            </a>
+          )}
 
           {event.ticketUrl && (
             <a
@@ -352,7 +350,7 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
               <button
                 type="button"
                 onClick={async () => {
-                  const url = `${typeof window !== 'undefined' ? window.location.origin : ''}/event/${event.id}`;
+                  const url = eventUrl(event.id);
                   const title = event.title;
                   const text = (event.description || '').slice(0, 100);
                   if (typeof navigator !== 'undefined' && navigator.share) {
@@ -393,11 +391,6 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
             </div>
           </div>
           
-          {getEffectiveTier(user) === MembershipTier.FREE && (
-            <p className="mt-4 text-center text-[10px] text-slate-500 font-bold uppercase tracking-widest">
-              {COPY.freeEventCta}
-            </p>
-          )}
         </div>
       </div>
     </div>
