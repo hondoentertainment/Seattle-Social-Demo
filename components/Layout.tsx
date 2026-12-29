@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom';
 import { User, MembershipTier, UserRole } from '../types';
 import { getEffectiveTier } from '../lib/userProfile';
 import { COPY } from '../copy';
+import { isDemoMode } from '../lib/demoStore';
 import ConsentBanner from './ConsentBanner';
+import DemoBanner from './DemoBanner';
 import OfflineBanner from './OfflineBanner';
 
 const PULL_THRESHOLD = 80;
@@ -82,11 +84,10 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onNavigate, currentView
 
   return (
     <div
-      className="min-h-screen flex flex-col md:pl-64"
+      className="min-h-screen flex flex-col pl-[env(safe-area-inset-left)] md:pl-64"
       style={{
         paddingTop: 'env(safe-area-inset-top)',
         paddingBottom: 'max(5rem, calc(5rem + env(safe-area-inset-bottom)))',
-        paddingLeft: 'env(safe-area-inset-left)',
         paddingRight: 'env(safe-area-inset-right)',
       }}
     >
@@ -96,6 +97,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onNavigate, currentView
       >
         {COPY.skipToMainContent}
       </a>
+      <DemoBanner />
       <OfflineBanner />
       {/* Desktop Sidebar */}
       <aside
@@ -121,14 +123,14 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onNavigate, currentView
               { id: 'friends', icon: 'fa-users', label: COPY.navFriends },
               { id: 'saved', icon: 'fa-bookmark', label: COPY.navSaved },
               ...(user.role === UserRole.ORGANIZER || user.isOrganizer
-                ? [{ id: 'myEvents', icon: 'fa-calendar-plus', label: COPY.myEvents as const }]
+                ? [{ id: 'myEvents', icon: 'fa-calendar-plus', label: COPY.myEvents }]
                 : []),
-              { id: '_help', icon: 'fa-question-circle', label: COPY.navHelp as const, href: '/help' },
+              { id: '_help', icon: 'fa-question-circle', label: COPY.navHelp, href: '/help' },
               ...(user.role === UserRole.ADMIN
               ? [
-                  { id: 'reports', icon: 'fa-flag', label: COPY.navReports as const },
-                  { id: 'staging', icon: 'fa-inbox', label: COPY.navPendingEvents as const },
-                  ...(onOpenImportEvents ? [{ id: '_import', icon: 'fa-file-csv', label: COPY.importEvents as const }] : []),
+                  { id: 'reports', icon: 'fa-flag', label: COPY.navReports },
+                  { id: 'staging', icon: 'fa-inbox', label: COPY.navPendingEvents },
+                  ...(onOpenImportEvents ? [{ id: '_import', icon: 'fa-file-csv', label: COPY.importEvents }] : []),
                 ]
               : [])
             ].map(item => {
@@ -144,7 +146,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onNavigate, currentView
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
                     }`}
                   >
-                    <i className={`fas ${item.icon} text-lg`}></i>
+                    <i className={`fas ${item.icon} text-lg`} aria-hidden></i>
                     {item.label}
                   </Link>
                 );
@@ -160,7 +162,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onNavigate, currentView
                       : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
                   }`}
                 >
-                  <i className={`fas ${item.icon} text-lg`}></i>
+                  <i className={`fas ${item.icon} text-lg`} aria-hidden></i>
                   {item.label}
                 </button>
               );
@@ -169,7 +171,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onNavigate, currentView
         </div>
 
         <div className="mt-auto p-6 space-y-4">
-          {!isPremium && (
+          {!isPremium && !isDemoMode && (
             <div className="p-4 bg-gradient-to-br from-cyan-600 to-blue-700 rounded-2xl shadow-lg relative overflow-hidden group">
               <div className="relative z-10">
                 <h4 className="font-bold text-white mb-1">{COPY.goPremiumHeadline}</h4>
@@ -217,6 +219,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onNavigate, currentView
           { id: 'feed', icon: 'fa-stream', label: COPY.navFeed },
           { id: 'calendar', icon: 'fa-calendar-alt', label: COPY.navMyCalendar },
           { id: 'friends', icon: 'fa-users', label: COPY.navFriends },
+          { id: 'saved', icon: 'fa-bookmark', label: COPY.navSaved },
           { id: 'profile', icon: 'fa-user', label: COPY.navProfile }
         ].map(item => (
           <button
@@ -247,7 +250,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onNavigate, currentView
           </div>
         )}
         {referralBannerVisible && (
-          <div className="max-w-7xl mx-auto px-6">
+          <div className="w-full max-w-7xl mx-auto px-6">
             <div className="bg-cyan-500/10 border border-cyan-500/20 rounded-2xl px-4 py-3 flex items-center justify-between gap-4 mb-4">
               <p className="text-cyan-200 text-sm font-medium flex-1">
                 {COPY.referralRewardEarned}
@@ -263,7 +266,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onNavigate, currentView
             </div>
           </div>
         )}
-        <div className="max-w-7xl mx-auto px-6 flex-1" style={{ paddingTop: 'max(2rem, env(safe-area-inset-top))', paddingBottom: '2rem' }}>
+        <div className="w-full max-w-7xl mx-auto px-6 flex-1" style={{ paddingTop: 'max(2rem, env(safe-area-inset-top))', paddingBottom: '2rem' }}>
           {children}
         </div>
         {/* Footer: transparency and legal links */}

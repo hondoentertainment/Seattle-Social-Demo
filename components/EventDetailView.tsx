@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { getEventById } from '../lib/events';
-import { getFriendAttendeeNames, getGoingWithNames } from '../services/socialService';
+import { getEventRsvps, getGoingWithNames } from '../services/socialService';
 import { useEventMeta } from '../hooks/useEventMeta';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type { Event, User } from '../types';
@@ -14,7 +14,7 @@ function injectEventJsonLd(event: Event) {
   const existing = document.getElementById(JSON_LD_SCRIPT_ID);
   if (existing) existing.remove();
 
-  const startDate = `${event.date}T${event.time || '19:00'}`;
+  const startDate = event.time ? `${event.date}T${event.time}` : event.date;
   const schema = {
     '@context': 'https://schema.org',
     '@type': 'Event',
@@ -69,6 +69,7 @@ const EventDetailView: React.FC<EventDetailViewProps> = ({
   const [event, setEvent] = useState<Event | null>(null);
   const [loading, setLoading] = useState(true);
   const [friendAttendeeNames, setFriendAttendeeNames] = useState<string[]>([]);
+  const [othersGoing, setOthersGoing] = useState(0);
   const [goingWithNames, setGoingWithNames] = useState<string[]>([]);
 
   useEventMeta(event, id ? `/event/${id}` : undefined);
@@ -89,12 +90,16 @@ const EventDetailView: React.FC<EventDetailViewProps> = ({
 
   useEffect(() => {
     if (!event || !uid) return;
-    getFriendAttendeeNames(event.id, friendUids).then(setFriendAttendeeNames);
+    getEventRsvps(event.id).then(({ attendees }) => {
+      const others = attendees.filter((a) => a.uid !== uid);
+      setOthersGoing(others.length);
+      setFriendAttendeeNames(others.filter((a) => friendUids.includes(a.uid)).map((a) => a.name));
+    });
     getGoingWithNames(event.id, uid).then(setGoingWithNames);
   }, [event?.id, uid, friendUids]);
 
   useEffect(() => {
-    if (!event) return;
+    if (!event || event.source === 'sample') return; // never describe an invented event to search engines
     injectEventJsonLd(event);
     return () => {
       const el = document.getElementById(JSON_LD_SCRIPT_ID);
@@ -151,6 +156,7 @@ const EventDetailView: React.FC<EventDetailViewProps> = ({
       onClose={handleClose}
       onRsvp={onRsvp}
       isBooked={user.eventsAttended.includes(event.id)}
+      othersGoing={event.source === 'sample' ? event.attendees : othersGoing}
       friendAttendeeNames={friendAttendeeNames}
       goingWithNames={goingWithNames}
       onInviteFriends={() => setInviteModalEvent(event)}

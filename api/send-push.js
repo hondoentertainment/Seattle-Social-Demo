@@ -1,11 +1,12 @@
 /**
  * Send a push notification to a subscription (e.g. for trending events or friend RSVPs).
  * POST body: { subscription: PushSubscriptionJSON, payload?: { title, body, url? } }
- * Requires: VAPID_PRIVATE_KEY (and optionally VAPID_PUBLIC_KEY) from npx web-push generate-vapid-keys.
+ * Requires: CRON_SECRET in the request, and VAPID_PRIVATE_KEY (and optionally VAPID_PUBLIC_KEY) from npx web-push generate-vapid-keys.
  *
  * Exports sendPushToSubscription(subscription, payload) for use by cron jobs.
  */
 const webpush = require('web-push');
+const { requireCronSecret } = require('./cron/lib');
 const { logRequest, attachRequestId } = require('./lib/logger');
 
 function getVapidKeys() {
@@ -45,6 +46,11 @@ module.exports = async (req, res) => {
   if (req.method !== 'POST') {
     logRequest(req, Date.now() - start, 405, 'method not allowed');
     return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  if (!requireCronSecret(req)) {
+    logRequest(req, Date.now() - start, 401, 'unauthorized');
+    return res.status(401).json({ error: 'Unauthorized' });
   }
 
   try {

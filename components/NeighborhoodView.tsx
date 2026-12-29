@@ -1,67 +1,29 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import React, { useCallback } from 'react';
+import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
-import { getEvents } from '../lib/events';
 import { slugToNeighborhood } from '../constants';
-import { useAuth } from '../context/AuthContext';
-import { useUserProfile } from '../hooks/useUserProfile';
-import { useFeatureFlags } from '../services/featureFlags';
-import { addActivity } from '../services/socialService';
+import { byStart, isUpcoming } from '../lib/dates';
 import EventCard from './EventCard';
 import EventGridSkeleton from './skeletons/EventGridSkeleton';
 import { COPY } from '../copy';
-import type { Event } from '../types';
+import type { Event, User } from '../types';
 
-export default function NeighborhoodView() {
+interface NeighborhoodViewProps {
+  events: Event[];
+  loading: boolean;
+  user: User | null;
+  onSave: (id: string) => void;
+  ctaText?: string;
+}
+
+export default function NeighborhoodView({ events: allEvents, loading, user, onSave, ctaText }: NeighborhoodViewProps) {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
   const neighborhood = slug ? slugToNeighborhood(slug) : null;
-
-  const { currentUser } = useAuth();
-  const { profile: userProfile, updateProfile } = useUserProfile(
-    currentUser?.uid,
-    currentUser?.email ?? '',
-    currentUser?.displayName ?? null,
-    currentUser?.photoURL ?? null
-  );
-  const user = userProfile ?? null;
-  const uid = currentUser?.uid ?? user?.id ?? '';
-  const { flags: featureFlags } = useFeatureFlags();
-
-  const [events, setEvents] = useState<Event[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (!neighborhood) return;
-    setLoading(true);
-    getEvents()
-      .then((list) => {
-        const filtered = list.filter((e) => e.neighborhood === neighborhood);
-        setEvents(filtered);
-      })
-      .finally(() => setLoading(false));
-  }, [neighborhood]);
-
+  const events = allEvents.filter((e) => e.neighborhood === neighborhood && isUpcoming(e)).sort(byStart);
   const onSelectEvent = useCallback((event: Event) => navigate(`/event/${event.id}`), [navigate]);
 
-  const handleToggleSave = useCallback(
-    (id: string) => {
-      if (!user) return;
-      const isAdding = !user.eventsSaved.includes(id);
-      const next = isAdding ? [...user.eventsSaved, id] : user.eventsSaved.filter((sid) => sid !== id);
-      updateProfile({ eventsSaved: next });
-      const event = events.find((e) => e.id === id);
-      if (event && isAdding) {
-        addActivity(uid, user.name, user.avatar, 'saved', id, event.title, event.date, event.neighborhood);
-      }
-    },
-    [user, updateProfile, events, uid]
-  );
-
-  if (slug && !neighborhood) {
-    navigate('/', { replace: true });
-    return null;
-  }
+  if (slug && !neighborhood) return <Navigate to="/" replace />;
 
   if (!neighborhood) {
     return null;
@@ -86,7 +48,7 @@ export default function NeighborhoodView() {
 
       <div className="space-y-10">
         <header>
-          <h1 className="text-4xl font-black tracking-tight mb-2">Events in {neighborhood}</h1>
+          <h1 className="text-4xl font-black tracking-tight mb-2">{neighborhood === 'Elsewhere in Seattle' ? neighborhood : `Events in ${neighborhood}`}</h1>
           <p className="text-slate-500 font-medium max-w-2xl">{description}</p>
         </header>
 
@@ -100,10 +62,10 @@ export default function NeighborhoodView() {
                 event={event}
                 onClick={onSelectEvent}
                 isSaved={user?.eventsSaved.includes(event.id) ?? false}
-                onSave={handleToggleSave}
+                onSave={onSave}
                 userLocation={user?.geopreferences.lastKnownLocation}
                 userRole={user?.role}
-                ctaText={featureFlags.ctaText}
+                ctaText={ctaText}
               />
             ))}
           </div>

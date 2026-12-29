@@ -55,9 +55,7 @@ const PullToRefresh: React.FC<PullToRefreshProps> = ({
       setIsRefreshing(true);
       pullDistanceRef.current = 0;
       setPullDistance(0);
-      const result = onRefresh();
-      const p = typeof result?.then === 'function' ? result : Promise.resolve();
-      p.finally(() => setIsRefreshing(false));
+      Promise.resolve(onRefresh()).finally(() => setIsRefreshing(false));
     } else {
       pullDistanceRef.current = 0;
       setPullDistance(0);

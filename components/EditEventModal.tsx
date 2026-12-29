@@ -6,11 +6,13 @@ import { COPY } from '../copy';
 
 interface EditEventModalProps {
   event: Event;
+  /** Only admins can mark events sponsored or verified. */
+  isAdmin?: boolean;
   onClose: () => void;
   onSave: (updatedEvent: Event) => void;
 }
 
-const EditEventModal: React.FC<EditEventModalProps> = ({ event, onClose, onSave }) => {
+const EditEventModal: React.FC<EditEventModalProps> = ({ event, isAdmin = false, onClose, onSave }) => {
   const [formData, setFormData] = useState<Event>({ ...event });
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
@@ -30,15 +32,16 @@ const EditEventModal: React.FC<EditEventModalProps> = ({ event, onClose, onSave 
 
   return (
     <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 backdrop-blur-xl bg-black/60 animate-in fade-in duration-200">
-      <div className="bg-slate-900 border border-slate-700 w-full max-w-xl rounded-[2.5rem] p-8 shadow-2xl overflow-hidden relative">
+      <div className="bg-slate-900 border border-slate-700 w-full max-w-xl rounded-[2.5rem] p-8 shadow-2xl max-h-[90vh] overflow-y-auto relative">
         <button 
           onClick={onClose}
+          aria-label={COPY.closeModal}
           className="absolute top-6 right-6 text-slate-400 hover:text-white transition-colors"
         >
           <i className="fas fa-times text-xl"></i>
         </button>
 
-        <h2 className="text-3xl font-black mb-6 text-white tracking-tight">Edit Event</h2>
+        <h2 className="text-3xl font-black mb-6 text-white tracking-tight">{event.id ? 'Edit event' : 'New event'}</h2>
 
         <form onSubmit={handleSubmit} className="space-y-5">
           <div>
@@ -128,7 +131,18 @@ const EditEventModal: React.FC<EditEventModalProps> = ({ event, onClose, onSave 
             />
           </div>
 
-          <div className="flex items-center gap-3">
+          <div>
+            <label htmlFor="edit-venue" className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">Venue</label>
+            <input id="edit-venue" name="venue" value={formData.venue} onChange={handleChange} required className="w-full bg-slate-800 border border-slate-700 rounded-2xl p-4 text-white focus:ring-2 focus:ring-cyan-500 outline-none" />
+          </div>
+          <div>
+            <label htmlFor="edit-category" className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">Category</label>
+            <select id="edit-category" name="category" value={formData.category} onChange={handleChange} className="w-full bg-slate-800 border border-slate-700 rounded-2xl p-4 text-white focus:ring-2 focus:ring-cyan-500 outline-none">
+              {CATEGORIES.filter((c) => c !== 'All').map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+
+          {isAdmin && <><div className="flex items-center gap-3">
             <input 
               type="checkbox"
               id="sponsored"
@@ -160,7 +174,7 @@ const EditEventModal: React.FC<EditEventModalProps> = ({ event, onClose, onSave 
               className="w-5 h-5 rounded border-slate-600 bg-slate-800 text-cyan-500 focus:ring-cyan-500"
             />
             <label htmlFor="verified" className="text-sm font-bold text-slate-300">{COPY.seattleSocialVerified}</label>
-          </div>
+          </div></>}
 
           <div className="pt-4 flex gap-4">
             <button 

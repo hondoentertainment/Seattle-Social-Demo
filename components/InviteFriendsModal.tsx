@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { initialsAvatar } from '../lib/avatar';
 
 interface FriendOption {
   uid: string;
@@ -94,7 +95,7 @@ const InviteFriendsModal: React.FC<InviteFriendsModalProps> = ({
                     }`}
                   >
                     <img
-                      src={f.avatar ?? `https://i.pravatar.cc/100?u=${f.uid}`}
+                      src={f.avatar ?? initialsAvatar(f.name)}
                       alt=""
                       className="w-10 h-10 rounded-full"
                     />

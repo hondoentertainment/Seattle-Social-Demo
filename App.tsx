@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
 import { Routes, Route, useNavigate, useLocation, Link } from 'react-router-dom';
-import { MembershipTier, User, Event, Neighborhood, Coordinates, Geopreferences, UserRole } from './types';
-import { CATEGORIES, NEIGHBORHOODS, NEIGHBORHOODS_WITH_PAGES, neighborhoodToSlug } from './constants';
+import { MembershipTier, Activity, FriendRequest, User, Event, Neighborhood, Coordinates, Geopreferences, UserRole } from './types';
+import { CATEGORIES, NEIGHBORHOODS, NEIGHBORHOODS_WITH_PAGES, neighborhoodToSlug, NEIGHBORHOOD_DEFAULT_COORDINATES } from './constants';
 import { useAuth } from './context/AuthContext';
 import { useUserProfile } from './hooks/useUserProfile';
 import { subscribeEvents, updateEvent, createEvent, getEvents, getEventsByOrganizer, deleteEvent } from './lib/events';
@@ -46,6 +46,7 @@ import {
   getFeed,
   addActivity,
   addEventRsvp,
+  removeEventRsvp,
   createEventGroup,
   sendEventInvite,
 } from './services/socialService';
@@ -53,13 +54,19 @@ const DiscoverChat = lazy(() => import('./components/DiscoverChat'));
 import { createCheckoutSession, verifyCheckoutSession } from './services/stripeService';
 import { enableNotifications, getPermission, isSupported } from './services/pushService';
 const MapView = lazy(() => import('./components/MapView'));
-import { getGoogleCalendarUrl, downloadIcsForEvent } from './lib/calendar';
+import { downloadIcsForEvents } from './lib/calendar';
+import { byStart, formatEventDate, formatEventTime, isUpcoming, todayInSeattle } from './lib/dates';
+import { demo, isDemoMode } from './lib/demoStore';
+import { hasAi } from './services/geminiService';
+import EventImage from './components/EventImage';
+import { CITY_DATASET_PAGE } from './lib/cityEvents';
 import { persistRefCodeFromUrl, getInvitedCount } from './lib/referral';
 import { useFeatureFlags } from './services/featureFlags';
 import { analytics } from './services/analytics';
 import { COPY } from './copy';
 
-const PREMIUM_STORAGE_KEY = 'seattle_social_premium_tier';
+/** Off until the perks exist: set VITE_PREMIUM_ON_SALE=true to open checkout. */
+const premiumOnSale = !isDemoMode && import.meta.env.VITE_PREMIUM_ON_SALE === 'true';
 const RECENTLY_VIEWED_KEY = 'seattle_social_recently_viewed';
 const MAX_RECENTLY_VIEWED = 50;
 
@@ -74,6 +81,8 @@ function getRecentlyViewedFromStorage(): string[] {
   }
 }
 
+const isUpcomingNow = (event: Event) => isUpcoming(event);
+
 const DEFAULT_NEW_EVENT: Event = {
   id: '',
   title: '',
@@ -81,8 +90,8 @@ const DEFAULT_NEW_EVENT: Event = {
   organizer: '',
   venue: '',
   neighborhood: 'Capitol Hill',
-  coordinates: { lat: 0, lng: 0 },
-  date: new Date().toISOString().slice(0, 10),
+  coordinates: NEIGHBORHOOD_DEFAULT_COORDINATES['Capitol Hill'],
+  date: todayInSeattle(),
   time: '19:00',
   price: 0,
   category: 'Music',
@@ -97,7 +106,7 @@ const DEFAULT_NEW_EVENT: Event = {
 
 const App: React.FC = () => {
   const { currentUser, loading: authLoading, signOut } = useAuth();
-  const { profile: userProfile, loading: profileLoading, updateProfile } = useUserProfile(
+  const { profile: userProfile, loading: profileLoading, error: profileError, updateProfile, setProfile } = useUserProfile(
     currentUser?.uid,
     currentUser?.email ?? '',
     currentUser?.displayName ?? null,
@@ -123,14 +132,18 @@ const App: React.FC = () => {
   const isOrganizer = (user?.role === UserRole.ORGANIZER || user?.isOrganizer) ?? false;
   const [mapViewOpen, setMapViewOpen] = useState(false);
 
+  const [toast, setToast] = useState<string | null>(null);
+  const notify = useCallback((message: string) => setToast(message), []);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
   const uid = currentUser?.uid ?? user?.id ?? '';
 
-  const refreshDiscover = useCallback(() => {
-    setEventsLoading(true);
-    return new Promise<void>((resolve) => setTimeout(() => {
-      setEventsLoading(false);
-      resolve();
-    }, 600));
+  const refreshDiscover = useCallback(async () => {
+    setEvents(await getEvents());
   }, []);
 
   const refreshFeed = useCallback(() => {
@@ -158,11 +171,11 @@ const App: React.FC = () => {
 
   // Social: friends, requests, feed, invite modal
   const [friendUids, setFriendUids] = useState<string[]>([]);
-  const [incomingRequests, setIncomingRequests] = useState<Array<{ id: string; fromUid: string; toUid: string; fromName: string; toName?: string; status: string; createdAt: number }>>([]);
+  const [incomingRequests, setIncomingRequests] = useState<FriendRequest[]>([]);
   const [outgoingRequestIds, setOutgoingRequestIds] = useState<Set<string>>(new Set());
-  const [feedActivities, setFeedActivities] = useState<Array<{ id: string; userId: string; userName: string; userAvatar?: string; type: string; eventId: string; eventTitle?: string; eventDate?: string; eventNeighborhood?: string; timestamp: number }>>([]);
+  const [feedActivities, setFeedActivities] = useState<Activity[]>([]);
   const [feedLoading, setFeedLoading] = useState(false);
-  const [friendSearchResults, setFriendSearchResults] = useState<Array<{ id: string; name: string; email: string; username?: string; avatar?: string }>>([]);
+  const [friendSearchResults, setFriendSearchResults] = useState<Array<Pick<User, 'id' | 'name' | 'email' | 'username' | 'avatar'>>>([]);
   const [inviteModalEvent, setInviteModalEvent] = useState<Event | null>(null);
   const [eventAttendeeUids, setEventAttendeeUids] = useState<string[]>([]);
   const [eventInvites, setEventInvites] = useState<Array<{ id: string; eventId: string; fromName: string; groupName?: string }>>([]);
@@ -191,12 +204,12 @@ const App: React.FC = () => {
 
   // Firestore events subscription
   useEffect(() => {
-    const unsub = subscribeEvents((nextEvents) => {
+    if (!uid) return; // the database only lets signed-in users read events
+    return subscribeEvents((nextEvents) => {
       setEvents(nextEvents);
       setEventsLoading(false);
     });
-    return unsub;
-  }, []);
+  }, [uid]);
 
   const showOnboarding =
     !!currentUser &&
@@ -287,22 +300,20 @@ const App: React.FC = () => {
     const params = new URLSearchParams(window.location.search);
     const checkout = params.get('checkout');
     const sessionId = params.get('session_id');
-    if (checkout !== 'success' || !sessionId) return;
+    if (checkout !== 'success' || !sessionId || !currentUser || profileLoading) return;
     verifyCheckoutSession(sessionId)
       .then(({ paid, plan }) => {
-        if (paid && currentUser) {
-          updateProfile({ tier: MembershipTier.PREMIUM });
+        if (paid) {
+          // Show it now. The Stripe webhook is what records it: people cannot edit their own membership.
+          setProfile((prev) => (prev ? { ...prev, tier: MembershipTier.PREMIUM } : prev));
           analytics.premiumConversion(plan || 'monthly');
-          try {
-            localStorage.setItem(PREMIUM_STORAGE_KEY, 'PREMIUM');
-          } catch (_) {}
         }
       })
       .catch(() => {})
       .finally(() => {
         window.history.replaceState({}, '', window.location.pathname + window.location.hash);
       });
-  }, []);
+  }, [currentUser, profileLoading]);
 
   const [friendsWithDetails, setFriendsWithDetails] = useState<Array<{ uid: string; name: string; avatar?: string }>>([]);
   const refreshFriends = useCallback(async () => {
@@ -311,13 +322,17 @@ const App: React.FC = () => {
       getFriends(uid),
       getIncomingFriendRequests(uid),
       getOutgoingFriendRequests(uid),
-      getFriends(uid).then((ids) => getFriendsWithDetails(uid)),
+      getFriendsWithDetails(uid),
     ]);
     setFriendUids(list);
     setIncomingRequests(incoming);
     setOutgoingRequestIds(new Set(outgoing.map((r) => r.toUid)));
     setFriendsWithDetails(details);
   }, [uid]);
+
+  useEffect(() => {
+    refreshFriends(); // event pages and the invite window need these too
+  }, [refreshFriends]);
 
   useEffect(() => {
     if (view === 'friends' && uid) {
@@ -340,14 +355,14 @@ const App: React.FC = () => {
   }, [view, uid]);
 
   useEffect(() => {
-    if (view === 'myEvents' && uid) {
+    if (view === 'myEvents' && uid && !editingEvent) {
       setMyEventsLoading(true);
       getEventsByOrganizer(uid).then((list) => {
         setMyEvents(list);
         setMyEventsLoading(false);
       });
     }
-  }, [view, uid]);
+  }, [view, uid, editingEvent]);
 
   useEffect(() => {
     if (!inviteModalEvent) {
@@ -369,21 +384,21 @@ const App: React.FC = () => {
   );
 
   const filteredEvents = useMemo(() => {
-    const list = events.filter(e => {
+    const list = events.filter(isUpcomingNow).filter(e => {
       const matchCategory = categoryFilter === 'All' || e.category === categoryFilter;
       const matchNeighborhood = neighborhoodFilter === 'All' || e.neighborhood === neighborhoodFilter;
       const matchSearch = e.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          e.description.toLowerCase().includes(searchQuery.toLowerCase());
+                          `${e.description} ${e.venue} ${e.neighborhood} ${e.tags.join(' ')}`.toLowerCase().includes(searchQuery.toLowerCase());
       return matchCategory && matchNeighborhood && matchSearch;
     });
-    // Sponsored events first
-    return [...list].sort((a, b) => (b.sponsored ? 1 : 0) - (a.sponsored ? 1 : 0));
+    // Sponsored events first, then by date
+    return [...list].sort((a, b) => (b.sponsored ? 1 : 0) - (a.sponsored ? 1 : 0) || byStart(a, b));
   }, [events, categoryFilter, neighborhoodFilter, searchQuery]);
 
   const handleToggleSave = (id: string) => {
     if (!user) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      alert(COPY.offlineRsvpSaveDisabled);
+      notify(COPY.offlineRsvpSaveDisabled);
       return;
     }
     const isAdding = !user.eventsSaved.includes(id);
@@ -402,7 +417,7 @@ const App: React.FC = () => {
   const handleRsvp = async (id: string) => {
     if (!user || user.eventsAttended.includes(id)) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      alert(COPY.offlineRsvpSaveDisabled);
+      notify(COPY.offlineRsvpSaveDisabled);
       return;
     }
     const wasFirstRsvp = user.eventsAttended.length === 0;
@@ -435,7 +450,16 @@ const App: React.FC = () => {
         // Non-blocking; referral reward can be retried server-side if needed
       }
     }
-    alert(COPY.rsvpConfirmed);
+    notify(COPY.rsvpConfirmed);
+  };
+
+  const handleCancelRsvp = async (id: string) => {
+    if (!user) return;
+    await Promise.all([
+      updateProfile({ eventsAttended: user.eventsAttended.filter((e) => e !== id) }),
+      removeEventRsvp(id, uid),
+    ]);
+    notify(COPY.rsvpCancelled);
   };
 
   const getApiBase = () => {
@@ -446,6 +470,15 @@ const App: React.FC = () => {
 
   const handleExportData = useCallback(async () => {
     if (!currentUser) return;
+    if (isDemoMode) {
+      const url = URL.createObjectURL(new Blob([JSON.stringify(demo, null, 2)], { type: 'application/json' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'seattle-social-demo-data.json';
+      a.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
     setExportLoading(true);
     try {
       const token = await currentUser.getIdToken();
@@ -460,9 +493,9 @@ const App: React.FC = () => {
       a.download = `seattle-social-data-${Date.now()}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      alert(COPY.exportDataSuccess);
+      notify(COPY.exportDataSuccess);
     } catch (e) {
-      alert(COPY.exportDataError);
+      notify(COPY.exportDataError);
     } finally {
       setExportLoading(false);
     }
@@ -483,9 +516,9 @@ const App: React.FC = () => {
       }
       setShowDeleteConfirm(false);
       await signOut();
-      alert(COPY.deleteAccountSuccess);
+      notify(COPY.deleteAccountSuccess);
     } catch (e) {
-      alert(e instanceof Error ? e.message : COPY.somethingWrong);
+      notify(e instanceof Error ? e.message : COPY.somethingWrong);
     } finally {
       setDeleteLoading(false);
     }
@@ -495,7 +528,8 @@ const App: React.FC = () => {
     if (updatedEvent.id) {
       await updateEvent(updatedEvent.id, updatedEvent);
     } else {
-      const { id: _id, ...payload } = updatedEvent;
+      const { id: _id, ...rest } = updatedEvent;
+      const payload = { ...rest, organizer: rest.organizer || user?.name || '', coordinates: NEIGHBORHOOD_DEFAULT_COORDINATES[rest.neighborhood] };
       const isOrganizer = user?.role === UserRole.ORGANIZER || user?.isOrganizer;
       const toCreate = isOrganizer && user
         ? { ...payload, organizerId: user.id }
@@ -525,8 +559,8 @@ const App: React.FC = () => {
           <h2 className="text-4xl md:text-5xl font-black mb-6 leading-tight tracking-tighter">
             Your next favorite Seattle night is <span className="text-cyan-400">one tap away.</span>
           </h2>
-          <p className="text-slate-300 text-lg mb-8 leading-relaxed max-w-xl italic">
-            {isLoadingRec ? COPY.heroLoading : `“${recommendation}”`}
+          <p className="text-slate-300 text-lg mb-8 leading-relaxed max-w-xl">
+            {isLoadingRec ? COPY.heroLoading : recommendation}
           </p>
           <div className="flex flex-wrap gap-4">
             <button
@@ -548,11 +582,11 @@ const App: React.FC = () => {
         
         {/* Decorative elements */}
         <div className="absolute top-0 right-0 w-1/2 h-full bg-gradient-to-l from-cyan-500/10 to-transparent"></div>
-        <i className="fas fa-sparkles absolute top-10 right-10 text-6xl text-cyan-500/20 rotate-12"></i>
+        <i className="fas fa-star absolute top-10 right-10 text-6xl text-cyan-500/20 rotate-12"></i>
       </section>
 
       {/* Filter Bar */}
-      <div className="sticky top-0 z-40 bg-slate-950/80 backdrop-blur-xl py-6 -mx-6 px-6 border-b border-slate-800">
+      <div className="py-6 border-b border-slate-800">
         <div className="flex flex-col md:flex-row gap-6 items-center">
           <div className="relative flex-1 w-full">
             <i className="fas fa-search absolute left-5 top-1/2 -translate-y-1/2 text-slate-500"></i>
@@ -676,7 +710,7 @@ const App: React.FC = () => {
           className="flex items-center gap-2 px-5 py-3 bg-slate-800 border border-slate-700 text-cyan-400 font-bold rounded-2xl hover:bg-slate-700 hover:border-cyan-500/50 transition-all"
         >
           <i className="fas fa-comment-dots" aria-hidden />
-          {COPY.findWithAi}
+          {hasAi() ? COPY.findWithAi : COPY.findWithoutAi}
         </button>
       </div>
 
@@ -685,7 +719,8 @@ const App: React.FC = () => {
         <div className="flex justify-between items-end mb-8">
           <div>
             <h3 className="text-3xl font-black tracking-tight mb-2">{COPY.happeningSoon}</h3>
-            <p className="text-slate-500 font-medium">{COPY.happeningSoonSubline} {user.neighborhood}</p>
+            <p className="text-slate-500 font-medium">{COPY.happeningSoonSubline}{' '}
+              <a href={CITY_DATASET_PAGE} target="_blank" rel="noopener noreferrer" className="underline hover:text-cyan-400">City of Seattle event permits</a>.</p>
           </div>
           <button
             onClick={() => { setMapViewOpen(true); analytics.mapViewed(); }}
@@ -729,32 +764,36 @@ const App: React.FC = () => {
     </div>
   );
 
+  const attendedEvents = events.filter((e) => isUpcoming(e) && user?.eventsAttended.includes(e.id)).sort(byStart);
+
   const renderMyCalendar = () => (
     <div className="space-y-10">
       <header>
         <h2 className="text-4xl font-black tracking-tight mb-2">{COPY.myCalendar}</h2>
-        <p className="text-slate-500">{COPY.myCalendarSubline} {user.eventsAttended.length} {COPY.myCalendarSublinePlural}.</p>
+        <p className="text-slate-500">{attendedEvents.length === 0 ? 'Events you say yes to show up here.' : `You’re going to ${attendedEvents.length} ${attendedEvents.length === 1 ? 'event' : 'events'}.`}</p>
       </header>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
         <div className="md:col-span-2 space-y-4">
-          {user.eventsAttended.length > 0 ? (
-            events
-              .filter(e => user.eventsAttended.includes(e.id))
+          {attendedEvents.length > 0 ? (
+            attendedEvents
               .map(event => (
                 <div key={event.id} className="bg-slate-900 border border-slate-800 p-6 rounded-3xl flex items-center gap-6 group hover:border-cyan-500/30 transition-all">
                   <div className="w-24 h-24 rounded-2xl overflow-hidden flex-shrink-0">
-                    <img src={event.imageUrl} alt={event.title} className="w-full h-full object-cover" />
+                    <EventImage event={event} />
                   </div>
                   <div className="flex-1">
                     <span className="text-[10px] font-black text-cyan-400 uppercase tracking-widest">{event.neighborhood}</span>
                     <h4 className="text-xl font-black mb-1 text-slate-100">{event.title}</h4>
                     <p className="text-sm text-slate-400 mb-2">
                       <i className="fas fa-calendar-alt mr-2 text-cyan-500"></i>
-                      {new Date(event.date).toLocaleDateString()} @ {event.time}
+                      {formatEventDate(event.date)}{event.time && ` · ${formatEventTime(event.time)}`}
                     </p>
                     <div className="flex items-center gap-3">
                       <span className="px-3 py-1 bg-slate-800 rounded-full text-[10px] font-bold text-slate-400 uppercase">{COPY.confirmedRsvp}</span>
+                      <button type="button" onClick={() => handleCancelRsvp(event.id)} className="min-h-[44px] px-2 text-xs font-bold text-slate-400 hover:text-white underline">
+                        {COPY.cancelRsvp}
+                      </button>
                     </div>
                   </div>
                   <button onClick={() => onSelectEvent(event)} className="w-12 h-12 rounded-full bg-slate-800 text-slate-400 flex items-center justify-center hover:bg-slate-700 hover:text-white transition-all">
@@ -785,11 +824,8 @@ const App: React.FC = () => {
             <h4 className="font-black text-white mb-4">{COPY.calendarSyncHeadline}</h4>
             <p className="text-xs text-slate-400 mb-6 leading-relaxed">{COPY.calendarSyncBody}</p>
             <div className="space-y-3">
-              <button type="button" className="w-full flex items-center justify-center gap-3 bg-white text-slate-950 font-black py-3 rounded-xl hover:bg-slate-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400">
-                <i className="fab fa-google" aria-hidden></i> {COPY.syncGoogleShort}
-              </button>
-              <button type="button" className="w-full flex items-center justify-center gap-3 bg-slate-800 text-white font-black py-3 rounded-xl hover:bg-slate-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400">
-                <i className="fab fa-apple" aria-hidden></i> {COPY.syncAppleShort}
+              <button type="button" disabled={attendedEvents.length === 0} onClick={() => downloadIcsForEvents(attendedEvents)} className="disabled:opacity-50 disabled:cursor-not-allowed w-full flex items-center justify-center gap-3 bg-slate-800 text-white font-black py-3 rounded-xl hover:bg-slate-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400">
+                <i className="fas fa-download" aria-hidden></i> {COPY.downloadCalendar}
               </button>
             </div>
           </div>
@@ -803,9 +839,6 @@ const App: React.FC = () => {
       <header className="text-center">
         <div className="relative inline-block mb-6">
           <img src={user.avatar} alt={user.name} className="w-32 h-32 rounded-full border-4 border-cyan-500 shadow-2xl shadow-cyan-500/20" />
-          <button type="button" className="absolute bottom-0 right-0 min-h-[44px] min-w-[44px] w-11 h-11 bg-slate-800 rounded-full flex items-center justify-center border-2 border-slate-950 text-cyan-400 shadow-xl">
-            <i className="fas fa-camera" aria-hidden></i>
-          </button>
         </div>
         <h2 className="text-4xl font-black tracking-tight">{user.name}</h2>
         <p className="text-slate-500 font-medium">{user.email}</p>
@@ -911,7 +944,9 @@ const App: React.FC = () => {
               {notificationMessage}
             </p>
           )}
-          {isSupported() ? (
+          {isDemoMode ? (
+            <p className="text-slate-400 text-sm">{COPY.notificationsDemo}</p>
+          ) : isSupported() ? (
             notificationPermission === 'granted' ? (
               <p className="text-cyan-400 text-sm font-medium flex items-center gap-2">
                 <i className="fas fa-bell" aria-hidden></i> {COPY.notificationsEnabled}
@@ -922,7 +957,7 @@ const App: React.FC = () => {
                 onClick={async () => {
                   setNotificationLoading(true);
                   setNotificationMessage(null);
-                  const { message } = await enableNotifications(currentUser?.uid);
+                  const { message } = await enableNotifications(currentUser ?? undefined);
                   setNotificationMessage(message);
                   setNotificationPermission(typeof Notification !== 'undefined' ? Notification.permission : null);
                   setNotificationLoading(false);
@@ -999,12 +1034,18 @@ const App: React.FC = () => {
           {user.interests.map(interest => (
             <div key={interest} className="px-6 py-3 bg-slate-800 text-slate-300 rounded-2xl font-bold flex items-center gap-3">
               {interest}
-              <button type="button" className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-500 hover:text-red-400 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400" aria-label={COPY.removeInterest}><i className="fas fa-times" aria-hidden></i></button>
+              <button type="button" className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-500 hover:text-red-400 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400" aria-label={`${COPY.removeInterest}: ${interest}`} onClick={() => updateProfile({ interests: user.interests.filter((i) => i !== interest) })}><i className="fas fa-times" aria-hidden></i></button>
             </div>
           ))}
-          <button type="button" className="min-h-[44px] min-w-[44px] px-6 py-3 bg-slate-900 border border-dashed border-slate-700 text-slate-500 rounded-2xl font-bold hover:text-white hover:border-white transition-all">
-            + {COPY.addInterest.toUpperCase()}
-          </button>
+          <select
+            value=""
+            aria-label={COPY.addInterest}
+            onChange={(e) => updateProfile({ interests: [...user.interests, e.target.value] })}
+            className="min-h-[44px] px-6 py-3 bg-slate-900 border border-dashed border-slate-500 text-slate-300 rounded-2xl font-bold"
+          >
+            <option value="" disabled>+ {COPY.addInterest}</option>
+            {CATEGORIES.filter((c) => c !== 'All' && !user.interests.includes(c)).map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
         </div>
       </section>
 
@@ -1019,6 +1060,7 @@ const App: React.FC = () => {
           >
             {exportLoading ? COPY.refreshing : COPY.downloadMyData}
           </button>
+          {!isDemoMode && (
           <button
             type="button"
             onClick={() => setShowDeleteConfirm(true)}
@@ -1027,11 +1069,12 @@ const App: React.FC = () => {
           >
             {COPY.deleteMyAccount}
           </button>
+          )}
         </div>
       </section>
 
       <button type="button" onClick={() => signOut()} className="w-full min-h-[44px] py-4 bg-red-500/10 text-red-500 font-black rounded-2xl border border-red-500/20 hover:bg-red-500 hover:text-white transition-all">
-        {COPY.signOut.toUpperCase()}
+        {isDemoMode ? COPY.resetDemo : COPY.signOut}
       </button>
     </div>
   );
@@ -1042,21 +1085,21 @@ const App: React.FC = () => {
       const { url } = await createCheckoutSession(plan, currentUser?.uid);
       if (url) window.location.href = url;
     } catch (err) {
-      alert(err instanceof Error ? err.message : COPY.checkoutFailed);
+      notify(err instanceof Error ? err.message : COPY.checkoutFailed);
     } finally {
       setCheckoutLoading(null);
     }
   };
 
   const referralLink = user?.referralCode
-    ? `${typeof window !== 'undefined' ? window.location.origin : ''}/?ref=${user.referralCode}`
+    ? `${typeof window !== 'undefined' ? window.location.origin + import.meta.env.BASE_URL : ''}?ref=${user.referralCode}`
     : '';
 
   const renderFriends = () => (
     <div className="space-y-10">
       <header>
         <h2 className="text-4xl font-black tracking-tight mb-2">{COPY.friendsHeadline}</h2>
-        <p className="text-slate-500">{COPY.friendsSubline} and see who you’re connected with.</p>
+        <p className="text-slate-500">{COPY.friendsSubline}</p>
       </header>
 
       <section className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
@@ -1077,7 +1120,7 @@ const App: React.FC = () => {
                 onClick={() => {
                   navigator.clipboard.writeText(referralLink);
                   analytics.referralLinkCopied();
-                  alert(COPY.linkCopied);
+                  notify(COPY.linkCopied);
                 }}
                 className="min-h-[44px] min-w-[44px] px-5 py-3 bg-cyan-500 text-slate-900 font-bold rounded-xl hover:bg-cyan-400 transition-colors"
               >
@@ -1091,7 +1134,7 @@ const App: React.FC = () => {
             )}
           </>
         ) : (
-          <p className="text-slate-500 text-sm">{COPY.generatingLink}</p>
+          <p className="text-slate-400 text-sm">{isDemoMode ? COPY.referralDemo : COPY.generatingLink}</p>
         )}
       </section>
 
@@ -1241,6 +1284,8 @@ const App: React.FC = () => {
       <h2 className="text-6xl font-black tracking-tight mb-4">{featureFlags.premiumCopyV2 ? COPY.premiumHeadlineV2 : COPY.premiumHeadline}</h2>
       <p className="text-xl text-slate-400 mb-12 max-w-2xl mx-auto">{featureFlags.premiumCopyV2 ? COPY.premiumSublineV2 : COPY.premiumSubline}</p>
 
+      {!premiumOnSale && <p className="mb-8 text-amber-300 font-medium">{COPY.premiumNotOnSale}</p>}
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8 text-left">
         <div className="p-8 bg-slate-900 rounded-3xl border border-slate-800 flex flex-col">
           <h3 className="text-2xl font-black mb-2">{COPY.monthly}</h3>
@@ -1254,7 +1299,7 @@ const App: React.FC = () => {
           </ul>
           <button
             onClick={() => handleCheckout('monthly')}
-            disabled={!!checkoutLoading}
+            disabled={!premiumOnSale || !!checkoutLoading}
             className="w-full py-4 bg-slate-800 text-white font-black rounded-2xl hover:bg-slate-700 transition-all border border-slate-700 disabled:opacity-50"
           >
             {checkoutLoading === 'monthly' ? COPY.redirecting : COPY.chooseMonthly.toUpperCase()}
@@ -1274,7 +1319,7 @@ const App: React.FC = () => {
           </ul>
           <button
             onClick={() => handleCheckout('annual')}
-            disabled={!!checkoutLoading}
+            disabled={!premiumOnSale || !!checkoutLoading}
             className="w-full py-4 bg-white text-blue-700 font-black rounded-2xl hover:bg-blue-50 transition-all shadow-xl disabled:opacity-50"
           >
             {checkoutLoading === 'annual' ? COPY.redirecting : COPY.chooseAnnual.toUpperCase()}
@@ -1285,6 +1330,40 @@ const App: React.FC = () => {
       <button type="button" onClick={() => setView('discover')} className="mt-12 text-slate-500 font-bold hover:text-white uppercase tracking-widest text-sm">{COPY.maybeLater}</button>
     </div>
   );
+
+  // Every hook has to run before the early returns below, or React crashes when sign-in completes.
+  const currentView =
+    location.pathname === '/help'
+      ? 'help'
+      : location.pathname.startsWith('/event/')
+        ? 'discover'
+        : location.pathname.startsWith('/neighborhood/')
+          ? 'discover'
+          : view;
+  const handleNavigate = useCallback((v: string) => { setView(v); navigate('/'); }, [navigate]);
+
+  const handleRefresh = useCallback(async () => {
+    if (currentView === 'discover') {
+      const list = await getEvents();
+      setEvents(list);
+    } else if (currentView === 'feed' && uid) {
+      setFeedLoading(true);
+      try {
+        const list = await getFeed(uid);
+        setFeedActivities(list);
+      } finally {
+        setFeedLoading(false);
+      }
+    } else if (currentView === 'myEvents' && uid) {
+      setMyEventsLoading(true);
+      try {
+        const list = await getEventsByOrganizer(uid);
+        setMyEvents(list);
+      } finally {
+        setMyEventsLoading(false);
+      }
+    }
+  }, [currentView, uid]);
 
   if (authLoading || profileLoading) {
     return (
@@ -1298,7 +1377,21 @@ const App: React.FC = () => {
     return <AuthScreen />;
   }
 
-  if (showOnboarding && user) {
+  // For a moment after sign-in the account is known but its profile has not arrived.
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center gap-4 text-slate-300">
+        <p role="status">{profileError ? COPY.profileError : COPY.loading}</p>
+        {profileError && (
+          <button type="button" onClick={() => signOut()} className="min-h-[44px] px-6 rounded-xl bg-slate-800 font-bold">
+            {COPY.signOut}
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  if (showOnboarding) {
     return (
       <OnboardingView
         user={user}
@@ -1310,17 +1403,9 @@ const App: React.FC = () => {
     );
   }
 
-  const currentView =
-    location.pathname === '/help'
-      ? 'help'
-      : location.pathname.startsWith('/event/')
-        ? 'discover'
-        : location.pathname.startsWith('/neighborhood/')
-          ? 'discover'
-          : view;
-  const handleNavigate = useCallback((v: string) => { setView(v); navigate('/'); }, [navigate]);
 
-  const MainView = () => (
+  // A plain function, not a component: a component defined here would remount on every render and drop focus while typing.
+  const renderMain = () => (
     <>
       {view === 'discover' && renderDiscover()}
       {view === 'feed' && renderFeed()}
@@ -1330,7 +1415,7 @@ const App: React.FC = () => {
       {view === 'reports' && user?.role === UserRole.ADMIN && (
         <ReportsView
           eventsById={Object.fromEntries(events.map((e) => [e.id, e]))}
-          onPromoteToOrganizer={user?.role === UserRole.ADMIN ? (userId) => updateOtherUserProfile(userId, { role: UserRole.ORGANIZER, isOrganizer: true }).then(() => alert(COPY.userPromotedToOrganizer)) : undefined}
+          onPromoteToOrganizer={user?.role === UserRole.ADMIN ? (userId) => updateOtherUserProfile(userId, { role: UserRole.ORGANIZER, isOrganizer: true }).then(() => notify(COPY.userPromotedToOrganizer)) : undefined}
         />
       )}
       {view === 'staging' && user?.role === UserRole.ADMIN && <StagingView />}
@@ -1384,28 +1469,6 @@ const App: React.FC = () => {
     </>
   );
 
-  const handleRefresh = useCallback(async () => {
-    if (currentView === 'discover') {
-      const list = await getEvents();
-      setEvents(list);
-    } else if (currentView === 'feed' && uid) {
-      setFeedLoading(true);
-      try {
-        const list = await getFeed(uid);
-        setFeedActivities(list);
-      } finally {
-        setFeedLoading(false);
-      }
-    } else if (currentView === 'myEvents' && uid) {
-      setMyEventsLoading(true);
-      try {
-        const list = await getEventsByOrganizer(uid);
-        setMyEvents(list);
-      } finally {
-        setMyEventsLoading(false);
-      }
-    }
-  }, [currentView, uid]);
 
   return (
     <Layout
@@ -1416,14 +1479,18 @@ const App: React.FC = () => {
       onOpenImportEvents={user?.role === UserRole.ADMIN ? () => setShowImportModal(true) : undefined}
     >
       <Routes>
-        <Route path="/" element={<MainView />} />
-        <Route path="/neighborhood/:slug" element={<NeighborhoodView />} />
+        <Route path="/" element={renderMain()} />
+        <Route path="/neighborhood/:slug" element={<NeighborhoodView events={events} loading={eventsLoading} user={user} onSave={handleToggleSave} ctaText={featureFlags.ctaText} />} />
         <Route path="/help" element={<HelpView />} />
         <Route path="/status" element={<StatusView />} />
         <Route path="/privacy" element={<PrivacyPolicy />} />
         <Route path="/terms" element={<TermsOfService />} />
         <Route path="/event/:id" element={<EventDetailView user={user} uid={uid} friendUids={friendUids} onRsvp={handleRsvp} setInviteModalEvent={setInviteModalEvent} ctaText={featureFlags.ctaText} onGetTicketsClick={(eventId) => setEventIdForFeedback(eventId)} onEventViewed={addRecentlyViewed} />} />
       </Routes>
+
+      <div role="status" aria-live="polite" className="fixed inset-x-0 bottom-24 md:bottom-8 z-[120] flex justify-center px-4 pointer-events-none">
+        {toast && <p className="px-5 py-3 rounded-2xl bg-white text-slate-950 font-bold shadow-2xl">{toast}</p>}
+      </div>
 
       {inviteModalEvent && (
         <InviteFriendsModal
@@ -1441,6 +1508,7 @@ const App: React.FC = () => {
       {editingEvent && (
         <EditEventModal 
           event={editingEvent}
+          isAdmin={user?.role === UserRole.ADMIN}
           onClose={() => setEditingEvent(null)}
           onSave={handleSaveEditedEvent}
         />

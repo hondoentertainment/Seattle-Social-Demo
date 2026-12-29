@@ -1,61 +1,84 @@
 import type { Event } from '../types';
+import { addDays } from './dates';
 
-/** Format date+time for Google Calendar (YYYYMMDDTHHmmss). */
-function formatCalendarDateTime(dateStr: string, timeStr: string): string {
-  const cleanDate = dateStr.replace(/-/g, '');
-  const [h, m] = timeStr.split(':');
-  const cleanTime = (h + (m || '00') + '00').slice(0, 6);
-  return `${cleanDate}T${cleanTime}`;
+const TIME_ZONE = 'America/Los_Angeles';
+
+/** Start and end as local Seattle times (YYYYMMDDTHHmmss), or whole days when the start time is not known. */
+function eventRange(event: Event, durationHours: number): { start: string; end: string; allDay: boolean } {
+  const compact = (date: string) => date.replace(/-/g, '');
+  if (!event.time || event.endDate) {
+    return { start: compact(event.date), end: compact(addDays(event.endDate ?? event.date, 1)), allDay: true };
+  }
+  const [h, m = 0] = event.time.split(':').map(Number);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const endHour = h + durationHours;
+  return {
+    start: `${compact(event.date)}T${pad(h)}${pad(m)}00`,
+    // A late show ends the next day.
+    end: `${compact(addDays(event.date, Math.floor(endHour / 24)))}T${pad(endHour % 24)}${pad(m)}00`,
+    allDay: false,
+  };
 }
 
-/** Google Calendar "Add event" URL (action=TEMPLATE, dates in ISO-like format). */
+function eventLocation(event: Event): string {
+  const area = event.neighborhood === 'Elsewhere in Seattle' ? '' : `${event.neighborhood}, `;
+  return `${event.venue}, ${area}Seattle`;
+}
+
+/** Google Calendar "Add event" URL (action=TEMPLATE). */
 export function getGoogleCalendarUrl(event: Event, durationHours = 2): string {
-  const start = formatCalendarDateTime(event.date, event.time);
-  const [h, min] = event.time.split(':').map(Number);
-  const endH = (h + durationHours) % 24;
-  const end = formatCalendarDateTime(event.date, `${String(endH).padStart(2, '0')}:${String(min || 0).padStart(2, '0')}`);
+  const { start, end } = eventRange(event, durationHours);
   const params = new URLSearchParams({
     action: 'TEMPLATE',
     text: event.title,
     details: event.description,
-    location: `${event.venue}, ${event.neighborhood}, Seattle`,
+    location: eventLocation(event),
     dates: `${start}/${end}`,
+    ctz: TIME_ZONE,
   });
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
-/** Build .ics file content for Apple/Outlook. */
-export function getIcsContent(event: Event, durationHours = 2): string {
-  const start = formatCalendarDateTime(event.date, event.time);
-  const [h, min] = event.time.split(':').map(Number);
-  const endH = (h + durationHours) % 24;
-  const end = formatCalendarDateTime(event.date, `${String(endH).padStart(2, '0')}:${String(min || 0).padStart(2, '0')}`);
-  const location = `${event.venue}, ${event.neighborhood}, Seattle`;
-  const desc = (event.description || '').replace(/\r?\n/g, '\\n');
-  return [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'BEGIN:VEVENT',
-    `DTSTART:${start}`,
-    `DTEND:${end}`,
-    `SUMMARY:${event.title}`,
-    `DESCRIPTION:${desc}`,
-    `LOCATION:${location}`,
-    'END:VEVENT',
-    'END:VCALENDAR',
-  ].join('\r\n');
+function icsText(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/([,;])/g, '\\$1').replace(/\r?\n/g, '\\n');
 }
 
-/** Trigger download of .ics file for the event. */
-export function downloadIcsForEvent(event: Event): void {
-  const ics = getIcsContent(event);
-  const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
+/** Build .ics file content (Apple, Outlook, Google import) for one or more events. */
+export function getIcsContent(events: Event | Event[], durationHours = 2): string {
+  const stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
+  const entries = (Array.isArray(events) ? events : [events]).flatMap((event) => {
+    const { start, end, allDay } = eventRange(event, durationHours);
+    const zone = allDay ? ';VALUE=DATE' : `;TZID=${TIME_ZONE}`;
+    return [
+      'BEGIN:VEVENT',
+      `UID:${event.id}@seattle-social`,
+      `DTSTAMP:${stamp}`,
+      `DTSTART${zone}:${start}`,
+      `DTEND${zone}:${end}`,
+      `SUMMARY:${icsText(event.title)}`,
+      `DESCRIPTION:${icsText(event.description || '')}`,
+      `LOCATION:${icsText(eventLocation(event))}`,
+      'END:VEVENT',
+    ];
+  });
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Seattle Social//EN', ...entries, 'END:VCALENDAR'].join('\r\n');
+}
+
+function downloadIcs(events: Event | Event[], fileName: string): void {
+  const url = URL.createObjectURL(new Blob([getIcsContent(events)], { type: 'text/calendar;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = `${event.title.replace(/\s+/g, '_')}.ics`;
+  link.download = fileName;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+export function downloadIcsForEvent(event: Event): void {
+  downloadIcs(event, `${event.title.replace(/[^\w]+/g, '_')}.ics`);
+}
+
+export function downloadIcsForEvents(events: Event[]): void {
+  downloadIcs(events, 'seattle-social-calendar.ics');
 }

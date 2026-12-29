@@ -4,6 +4,7 @@
  */
 import { collection, addDoc, getDocs, deleteDoc, doc, query, orderBy } from 'firebase/firestore';
 import { db } from './firebase';
+import { demo, isDemoMode, saveDemo } from './demoStore';
 import type { Report, ReportCategory } from '../types';
 
 const REPORTS_COLLECTION = 'reports';
@@ -19,9 +20,14 @@ export interface CreateReportParams {
 
 /** Create a report. Either eventId or userId must be set. */
 export async function createReport(params: CreateReportParams): Promise<string> {
-  if (!db) throw new Error('Firestore not configured');
   const { reporterUid, reporterName, category, reason, eventId, userId } = params;
   if (!eventId && !userId) throw new Error('Either eventId or userId must be provided');
+  if (isDemoMode) {
+    const id = `report-${Date.now()}`;
+    demo.reports.push({ id, ...params, createdAt: Date.now() });
+    saveDemo();
+    return id;
+  }
   const ref = await addDoc(collection(db, REPORTS_COLLECTION), {
     eventId: eventId ?? null,
     userId: userId ?? null,

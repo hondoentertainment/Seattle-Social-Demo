@@ -41,7 +41,7 @@ export async function subscribe(): Promise<PushSubscription | null> {
   return sub;
 }
 
-export async function enableNotifications(uid?: string): Promise<{ ok: boolean; message: string }> {
+export async function enableNotifications(user?: { getIdToken: () => Promise<string> }): Promise<{ ok: boolean; message: string }> {
   if (!isSupported()) {
     return { ok: false, message: 'Push notifications are not supported in this browser.' };
   }
@@ -51,21 +51,21 @@ export async function enableNotifications(uid?: string): Promise<{ ok: boolean; 
   }
   const subscription = await subscribe();
   if (!subscription) {
-    return { ok: true, message: 'Notifications enabled (subscription not sent: no VAPID key).' };
+    return { ok: false, message: 'Notifications are not set up on this site yet.' };
   }
   try {
     const apiBase = import.meta.env.VITE_API_URL ? (import.meta.env.VITE_API_URL as string).replace(/\/$/, '') : window.location.origin;
     const res = await fetch(`${apiBase}/api/push-subscribe`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ subscription: subscription.toJSON(), uid: uid || undefined }),
+      headers: { 'Content-Type': 'application/json', ...(user && { Authorization: `Bearer ${await user.getIdToken()}` }) },
+      body: JSON.stringify({ subscription: subscription.toJSON() }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      return { ok: true, message: 'Subscribed. Backend save failed: ' + (err.error || res.statusText) };
+      return { ok: false, message: 'Could not save your subscription: ' + (err.error || res.statusText) };
     }
     return { ok: true, message: 'Notifications enabled! You’ll get alerts for trending events and friend activity.' };
   } catch (e) {
-    return { ok: true, message: 'Subscribed locally. Backend unavailable to save subscription.' };
+    return { ok: false, message: 'Could not reach the server. Try again later.' };
   }
 }

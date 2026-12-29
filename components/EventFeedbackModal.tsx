@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import type { Event } from '../types';
 import { createEventFeedback } from '../lib/eventFeedback';
 import { COPY } from '../copy';
+import { CATEGORIES } from '../constants';
 
 const PREDEFINED_TAGS = [
   { id: 'music', label: COPY.eventFeedbackTagMusic },
@@ -55,7 +56,7 @@ const EventFeedbackModal: React.FC<EventFeedbackModalProps> = ({
       if (freeText.trim()) tags.push(freeText.trim());
       await createEventFeedback({ userId, eventId, tags });
       if (tags.length > 0 && onUpdateInterests) {
-        const combined = [...new Set([...currentInterests, ...tags])];
+        const combined = [...new Set([...currentInterests, ...tags.filter((t) => CATEGORIES.includes(t))])];
         onUpdateInterests(combined);
       }
       onSubmitted?.(tags);

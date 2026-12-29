@@ -10,14 +10,37 @@ service cloud.firestore {
       return isAuth() && request.auth.uid == uid;
     }
 
-    // Users: read own (only if not suspended), read others only if not suspended; suspended users cannot read/write
+    function protectedUserFields() {
+      return ['role', 'tier', 'isOrganizer', 'suspended', 'warnedAt', 'premiumUntil', 'referredUsersRewarded'];
+    }
+    function unbadged(event) {
+      return event.get('verified', false) != true && event.get('verifiedVenue', false) != true && event.get('sponsored', false) != true;
+    }
+    function changes() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+    // Friend requests are stored as "<from>_<to>" so this can be looked up.
+    function friendsAgreed(fromUid, toUid) {
+      let path = /databases/$(database)/documents/friendRequests/$(fromUid + '_' + toUid);
+      return exists(path) && get(path).data.status == 'accepted';
+    }
+
+    // Users: always read your own (it may not exist yet, or may say you are suspended); read others unless suspended
     match /users/{uid} {
-      allow read: if isAuth() && (
-        (request.auth.uid == uid && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('suspended', false) != true)
-        || (request.auth.uid != uid && resource.data.get('suspended', false) != true)
-      );
-      allow create: if isAuth() && request.auth.uid == uid;
-      allow update: if isAdmin() || (isOwner(uid) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('suspended', false) != true);
+      allow read: if isOwner(uid) || (isAuth() && resource.data.get('suspended', false) != true);
+      // New accounts start as ordinary free users.
+      allow create: if isOwner(uid)
+        && request.resource.data.role == 'USER'
+        && request.resource.data.tier == 'FREE'
+        && !request.resource.data.keys().hasAny(['isOrganizer', 'suspended', 'warnedAt', 'premiumUntil', 'referredUsersRewarded']);
+      // Owners edit their profile, but never their own role, membership or moderation status.
+      // Someone whose friend request was accepted gets the accepter added to their list, and nothing else.
+      allow update: if isAdmin()
+        || (isOwner(uid) && resource.data.get('suspended', false) != true && !changes().hasAny(protectedUserFields()))
+        || (isAuth() && changes().hasOnly(['friends'])
+          && request.resource.data.get('friends', []).toSet().difference(resource.data.get('friends', []).toSet()) == [request.auth.uid].toSet()
+          && request.resource.data.get('friends', []).hasAll(resource.data.get('friends', []))
+          && friendsAgreed(uid, request.auth.uid));
       allow delete: if isOwner(uid) || isAdmin();
     }
 
@@ -30,8 +53,12 @@ service cloud.firestore {
     // Events: authenticated read; create/update/delete for admin or event organizer
     match /events/{eventId} {
       allow read: if isAuth();
-      allow create: if isAdmin() || (isAuth() && request.resource.data.organizerId == request.auth.uid);
-      allow update, delete: if isAdmin() || (isAuth() && resource.data.organizerId == request.auth.uid);
+      // Only admins mark events verified or sponsored.
+      allow create: if isAdmin() || (isAuth() && request.resource.data.organizerId == request.auth.uid && unbadged(request.resource.data));
+      allow update: if isAdmin() || (isAuth() && resource.data.organizerId == request.auth.uid
+        && request.resource.data.organizerId == request.auth.uid
+        && !changes().hasAny(['verified', 'verifiedVenue', 'sponsored', 'hidden']));
+      allow delete: if isAdmin() || (isAuth() && resource.data.organizerId == request.auth.uid);
     }
 
     // Event staging (partner imports): readable and deletable by admin; create only via server (cron)
@@ -45,8 +72,11 @@ service cloud.firestore {
       allow read: if isAuth() && (
         resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid
       );
-      allow create: if isAuth() && request.resource.data.fromUid == request.auth.uid;
-      allow update: if isAuth() && resource.data.toUid == request.auth.uid;
+      allow create: if isAuth() && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && requestId == request.auth.uid + '_' + request.resource.data.toUid;
+      // The recipient answers; nothing else about the request can change.
+      allow update: if isAuth() && resource.data.toUid == request.auth.uid && changes().hasOnly(['status']);
       allow delete: if isAuth() && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
     }
 
@@ -57,11 +87,11 @@ service cloud.firestore {
       allow update, delete: if isAuth() && resource.data.userId == request.auth.uid;
     }
 
-    // Event RSVPs: read/write for attendees and invited
+    // Event RSVPs: one shared list per event, so any signed-in user can add to it. Only admins can delete it.
     match /eventRsvps/{eventId} {
       allow read: if isAuth();
       allow create, update: if isAuth();
-      allow delete: if isAuth();
+      allow delete: if isAdmin();
     }
 
     // Event invites (group invites)
@@ -69,7 +99,7 @@ service cloud.firestore {
       allow read: if isAuth() && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
       allow create: if isAuth() && request.resource.data.fromUid == request.auth.uid;
       allow update: if isAuth() && resource.data.toUid == request.auth.uid;
-      allow delete: if isAuth();
+      allow delete: if isAuth() && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
     }
 
     // Reports: create if reporter is self; either eventId or userId must be set

@@ -1,10 +1,9 @@
 import path from 'path';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(({ mode }) => {
-    const env = loadEnv(mode, '.', '');
+export default defineConfig(() => {
     const base = process.env.BASE_PATH || '/';
     return {
       base,
@@ -30,7 +29,7 @@ export default defineConfig(({ mode }) => {
                 },
               },
               {
-                urlPattern: /^https:\/\/.*\.(?:unsplash|mixkit|pravatar).*\/.*/,
+                urlPattern: /^https:\/\/.*\.(?:unsplash).*\/.*/,
                 handler: 'CacheFirst',
                 options: {
                   cacheName: 'event-assets',
@@ -42,23 +41,19 @@ export default defineConfig(({ mode }) => {
           manifest: {
             name: 'Seattle Social',
             short_name: 'Seattle Social',
-            description: 'Discover premium local events in Seattle',
+            description: 'Find Seattle events and see which friends are going',
             theme_color: '#0f172a',
             background_color: '#0f172a',
-            start_url: '/',
+            start_url: base,
             display: 'standalone',
             orientation: 'portrait-primary',
             icons: [
-              { src: '/pwa-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-              { src: '/pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+              { src: 'pwa-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+              { src: 'pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
             ],
           },
         }),
       ],
-      define: {
-        'process.env.API_KEY': JSON.stringify(env.GEMINI_API_KEY),
-        'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY)
-      },
       resolve: {
         alias: {
           '@': path.resolve(__dirname, '.'),

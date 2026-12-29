@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Event, User, UserRole } from '../types';
-import { findEventsByQuery } from '../services/geminiService';
+import { findEventsByQuery, hasAi } from '../services/geminiService';
 import { analytics } from '../services/analytics';
 import { COPY } from '../copy';
 import EventCard from './EventCard';
@@ -56,7 +56,7 @@ const DiscoverChat: React.FC<DiscoverChatProps> = ({
         <div className="flex items-center justify-between p-4 border-b border-slate-800">
           <h3 className="text-lg font-black text-white flex items-center gap-2">
             <i className="fas fa-comment-dots text-cyan-400" aria-hidden></i>
-            {COPY.findWithAiModalTitle}
+            {hasAi() ? COPY.findWithAiModalTitle : COPY.findWithoutAi}
           </h3>
           <button
             type="button"
@@ -71,7 +71,7 @@ const DiscoverChat: React.FC<DiscoverChatProps> = ({
         <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar">
           {reply !== null && (
             <div className="p-4 bg-slate-800/80 rounded-2xl border border-slate-700">
-              <p className="text-slate-200 text-sm leading-relaxed italic">&ldquo;{reply}&rdquo;</p>
+              <p className="text-slate-200 text-sm leading-relaxed">{reply}</p>
             </div>
           )}
           {matchingEvents.length > 0 && (
@@ -93,9 +93,6 @@ const DiscoverChat: React.FC<DiscoverChatProps> = ({
                 ))}
               </div>
             </div>
-          )}
-          {reply !== null && matchingEvents.length === 0 && !loading && (
-            <p className="text-slate-500 text-sm">No matching events in this list. Try a different query.</p>
           )}
         </div>
 
