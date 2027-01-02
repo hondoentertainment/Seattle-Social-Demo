@@ -570,6 +570,12 @@ const App: React.FC = () => {
             >
               {COPY.heroCtaPrimary.toUpperCase()}
             </button>
+            <Link
+              to="/pick"
+              className="min-h-[44px] px-8 py-4 bg-cyan-500 text-slate-950 font-black rounded-2xl hover:bg-cyan-400 transition-colors"
+            >
+              {COPY.navPickNight.toUpperCase()}
+            </Link>
             <button
               type="button"
               onClick={() => setView('profile')}

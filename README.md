@@ -13,6 +13,15 @@ npm run dev     # http://localhost:5173
 
 With no keys set, this opens the **demo**: made-up events and people marked “Sample”, plus real public events from the City of Seattle. RSVPs, saves, friends and events you create are kept in your browser only.
 
+### Pick a night
+
+`/pick` lets a group vote on a few nights without accounts or a server. The whole vote, answers included, is stored in the link (after the `#`, so it never reaches a server). Opening a link adds its answers to the ones that browser already has. Because nothing is stored centrally:
+
+- A friend's answer reaches the host only when the friend sends their link back or posts it in the group chat.
+- Anyone with a link can read the names and answers in it, and could edit them. It suits friends, not formal votes.
+
+The code is in `lib/poll.ts` and `components/PickNight.tsx`.
+
 ### Use real accounts
 
 1. Copy `.env.example` to `.env` and set the `VITE_FIREBASE_*` values.

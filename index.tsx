@@ -2,13 +2,14 @@ import '@fortawesome/fontawesome-free/css/all.min.css';
 import './index.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { BrowserRouter } from 'react-router-dom';
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { HelmetProvider } from 'react-helmet-async';
 import * as Sentry from '@sentry/react';
 import { AuthProvider } from './context/AuthContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { useWebVitals } from './hooks/useWebVitals';
 import App from './App';
+import PickNight from './components/PickNight';
 
 const dsn = import.meta.env.VITE_SENTRY_DSN;
 if (dsn) {
@@ -39,7 +40,10 @@ root.render(
         <BrowserRouter basename={import.meta.env.BASE_URL}>
           <HelmetProvider>
             <WebVitalsReporter />
-            <App />
+            <Routes>
+              <Route path="/pick" element={<PickNight />} />
+              <Route path="*" element={<App />} />
+            </Routes>
           </HelmetProvider>
         </BrowserRouter>
       </AuthProvider>
