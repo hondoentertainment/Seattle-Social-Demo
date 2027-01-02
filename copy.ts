@@ -322,6 +322,8 @@ export const COPY = {
   navFeed: 'Feed',
   navMyCalendar: 'My Calendar',
   navFriends: 'Friends',
+  navPickNight: 'Pick a night',
+  askTheGroup: 'Ask the group which night',
   navSaved: 'Saved',
   navHelp: 'Help',
   navReports: 'Reports',

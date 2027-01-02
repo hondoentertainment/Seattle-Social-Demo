@@ -125,6 +125,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onNavigate, currentView
               ...(user.role === UserRole.ORGANIZER || user.isOrganizer
                 ? [{ id: 'myEvents', icon: 'fa-calendar-plus', label: COPY.myEvents }]
                 : []),
+              { id: '_pick', icon: 'fa-check-to-slot', label: COPY.navPickNight, href: '/pick' },
               { id: '_help', icon: 'fa-question-circle', label: COPY.navHelp, href: '/help' },
               ...(user.role === UserRole.ADMIN
               ? [

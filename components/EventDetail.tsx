@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Event, User } from '../types';
 import type { ReportCategory } from '../types';
 import FomoIndicator from './FomoIndicator';
@@ -217,6 +218,13 @@ const EventDetail: React.FC<EventDetailProps> = ({ event, user, onClose, onRsvp,
           )}
 
           <div className="mt-10 flex flex-col gap-3 sticky bottom-0 bg-slate-900 pt-4 pb-0 md:pb-4 border-t border-slate-800">
+            <Link
+              to={`/pick?add=${encodeURIComponent(event.id)}`}
+              className="w-full min-h-[44px] py-3 rounded-2xl border border-slate-600 text-slate-200 font-bold hover:bg-slate-800 transition-colors flex items-center justify-center gap-2"
+            >
+              <i className="fas fa-check-to-slot" aria-hidden></i>
+              {COPY.askTheGroup}
+            </Link>
             {onInviteFriends && (
               <button
                 type="button"
